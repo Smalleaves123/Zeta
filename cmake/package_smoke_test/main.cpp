@@ -1,5 +1,7 @@
 #include <zeta/algorithm/algorithm.h>
 #include <zeta/base/as_const.h>
+#include <zeta/bits/bit_ops.h>
+#include <zeta/cleanup/cleanup.h>
 #include <zeta/container/flat_hash_map.h>
 #include <zeta/container/lfu_cache.h>
 #include <zeta/container/lru_cache.h>
@@ -17,6 +19,8 @@
 #include <zeta/metrics/metrics.h>
 #include <zeta/memory/byte_buffer.h>
 #include <zeta/memory/object_pool.h>
+#include <zeta/meta/type_traits.h>
+#include <zeta/numeric/int128.h>
 #include <zeta/random/random.h>
 #include <zeta/status/status_chain.h>
 #include <zeta/service/propagation.h>
@@ -24,6 +28,8 @@
 #include <zeta/synchronization/channel.h>
 #include <zeta/synchronization/bounded_queue.h>
 #include <zeta/synchronization/lock_free_queue.h>
+#include <zeta/types/optional.h>
+#include <zeta/utility/utility.h>
 
 #include <array>
 #include <string>
