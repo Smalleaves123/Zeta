@@ -5,13 +5,13 @@
 /// @brief  Cooperative cancellation source and observation token.
 
 #include <atomic>
-#include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <iterator>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <utility>
-#include <vector>
 
 namespace zeta {
 
@@ -19,16 +19,20 @@ class CancellationRegistration;
 
 namespace detail {
 
+struct CancellationCallback;
+using CancellationCallbackPtr = std::shared_ptr<CancellationCallback>;
+using CancellationCallbackList = std::list<CancellationCallbackPtr>;
+
 struct CancellationCallback {
-    std::size_t id;
     std::function<void()> callback;
+    CancellationCallbackList::iterator position;
+    bool linked = false;
 };
 
 struct CancellationState {
     std::mutex mutex;
     bool requested = false;
-    std::size_t next_callback_id = 1;
-    std::vector<CancellationCallback> callbacks;
+    CancellationCallbackList callbacks;
 };
 
 } // namespace detail
@@ -42,21 +46,21 @@ public:
     CancellationRegistration(CancellationRegistration&& other) noexcept {
         std::lock_guard<std::mutex> lock(other.mutex_);
         state_ = std::move(other.state_);
-        id_ = std::exchange(other.id_, 0);
+        callback_ = std::move(other.callback_);
     }
 
     CancellationRegistration& operator=(CancellationRegistration&& other) noexcept {
         if (this != &other) {
             std::shared_ptr<detail::CancellationState> old_state;
-            std::size_t old_id = 0;
+            detail::CancellationCallbackPtr old_callback;
             {
                 std::scoped_lock lock(mutex_, other.mutex_);
                 old_state = std::move(state_);
-                old_id = std::exchange(id_, 0);
+                old_callback = std::move(callback_);
                 state_ = std::move(other.state_);
-                id_ = std::exchange(other.id_, 0);
+                callback_ = std::move(other.callback_);
             }
-            RemoveCallback(std::move(old_state), old_id);
+            RemoveCallback(std::move(old_state), std::move(old_callback));
         }
         return *this;
     }
@@ -67,39 +71,35 @@ public:
 
     void Reset() noexcept {
         std::shared_ptr<detail::CancellationState> state;
-        std::size_t id = 0;
+        detail::CancellationCallbackPtr callback;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             state = std::move(state_);
-            id = std::exchange(id_, 0);
+            callback = std::move(callback_);
         }
-        RemoveCallback(std::move(state), id);
+        RemoveCallback(std::move(state), std::move(callback));
     }
 
 private:
     static void RemoveCallback(
         std::shared_ptr<detail::CancellationState> state,
-        std::size_t id) noexcept {
-        if (state == nullptr || id == 0) return;
+        detail::CancellationCallbackPtr callback) noexcept {
+        if (state == nullptr || callback == nullptr) return;
 
         std::lock_guard<std::mutex> lock(state->mutex);
-        auto& callbacks = state->callbacks;
-        callbacks.erase(
-            std::remove_if(callbacks.begin(), callbacks.end(),
-                           [id](const auto& callback) {
-                               return callback.id == id;
-                           }),
-            callbacks.end());
+        if (!callback->linked) return;
+        state->callbacks.erase(callback->position);
+        callback->linked = false;
     }
 
     CancellationRegistration(
         std::shared_ptr<detail::CancellationState> state,
-        std::size_t id)
-        : state_(std::move(state)), id_(id) {}
+        detail::CancellationCallbackPtr callback)
+        : state_(std::move(state)), callback_(std::move(callback)) {}
 
     mutable std::mutex mutex_;
     std::shared_ptr<detail::CancellationState> state_;
-    std::size_t id_ = 0;
+    detail::CancellationCallbackPtr callback_;
 
     friend class CancellationToken;
 };
@@ -122,27 +122,30 @@ public:
         std::function<void()> callback) const {
         if (state_ == nullptr || !callback) return {};
 
-        std::size_t id = 0;
+        auto callback_entry =
+            std::make_shared<detail::CancellationCallback>();
+        callback_entry->callback = std::move(callback);
         bool invoke_now = false;
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (state_->requested) {
                 invoke_now = true;
             } else {
-                id = state_->next_callback_id++;
-                state_->callbacks.push_back(
-                    detail::CancellationCallback{id, std::move(callback)});
+                state_->callbacks.push_back(callback_entry);
+                callback_entry->position = std::prev(state_->callbacks.end());
+                callback_entry->linked = true;
             }
         }
 
         if (invoke_now) {
             try {
-                callback();
+                callback_entry->callback();
             } catch (...) {
             }
         }
         return CancellationRegistration(
-            invoke_now ? nullptr : state_, invoke_now ? 0 : id);
+            invoke_now ? nullptr : state_,
+            invoke_now ? nullptr : std::move(callback_entry));
     }
 
 private:
@@ -164,17 +167,18 @@ public:
     }
 
     [[nodiscard]] bool RequestCancellation() noexcept {
-        std::vector<detail::CancellationCallback> callbacks;
+        detail::CancellationCallbackList callbacks;
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (state_->requested) return false;
             state_->requested = true;
             callbacks = std::move(state_->callbacks);
+            for (const auto& callback : callbacks) callback->linked = false;
         }
 
         for (auto& callback : callbacks) {
             try {
-                callback.callback();
+                callback->callback();
             } catch (...) {
             }
         }

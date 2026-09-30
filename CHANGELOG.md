@@ -57,6 +57,8 @@ All notable changes to Zeta are documented here.
   hot paths.
 - Fixed built-in `Int128::Abs()` truncation for values with non-zero high bits
   and removed signed-overflow undefined behavior from fixed-width arithmetic.
+- Cancellation registrations now unlink callback nodes in constant time instead
+  of scanning every registered callback during reset.
 
 ## [0.13.0] - 2026-07-14
 
