@@ -273,7 +273,11 @@ public:
     [[nodiscard]] constexpr int64_t  Low64()  const noexcept { return static_cast<int64_t>(static_cast<uint64_t>(static_cast<__uint128_t>(val_))); }
     [[nodiscard]] constexpr int64_t  High64() const noexcept { return static_cast<int64_t>(static_cast<__uint128_t>(val_) >> 64); }
     [[nodiscard]] constexpr Uint128 Abs() const noexcept {
-        return val_ >= 0 ? Uint128(static_cast<__uint128_t>(val_)) : Uint128(static_cast<__uint128_t>(-val_));
+        __uint128_t magnitude = static_cast<__uint128_t>(val_);
+        if (val_ < 0) magnitude = (~magnitude) + 1;
+        return Uint128::FromPair(
+            static_cast<uint64_t>(magnitude >> 64),
+            static_cast<uint64_t>(magnitude));
     }
 
     [[nodiscard]] constexpr explicit operator bool() const noexcept { return val_ != 0; }
@@ -281,12 +285,47 @@ public:
     [[nodiscard]] constexpr bool IsNegative() const noexcept { return val_ < 0; }
 
     // Arithmetic
-    [[nodiscard]] friend constexpr Int128 operator+(Int128 a, Int128 b) noexcept { Int128 r; r.val_ = a.val_ + b.val_; return r; }
-    [[nodiscard]] friend constexpr Int128 operator-(Int128 a, Int128 b) noexcept { Int128 r; r.val_ = a.val_ - b.val_; return r; }
-    [[nodiscard]] friend constexpr Int128 operator*(Int128 a, Int128 b) noexcept { Int128 r; r.val_ = a.val_ * b.val_; return r; }
-    [[nodiscard]] friend constexpr Int128 operator/(Int128 a, Int128 b) noexcept { if (!b) return Int128(); Int128 r; r.val_ = a.val_ / b.val_; return r; }
-    [[nodiscard]] friend constexpr Int128 operator%(Int128 a, Int128 b) noexcept { if (!b) return Int128(); Int128 r; r.val_ = a.val_ % b.val_; return r; }
-    [[nodiscard]] friend constexpr Int128 operator-(Int128 a) noexcept { Int128 r; r.val_ = -a.val_; return r; }
+    [[nodiscard]] friend constexpr Int128 operator+(Int128 a, Int128 b) noexcept {
+        Int128 r;
+        r.val_ = static_cast<__int128>(
+            static_cast<__uint128_t>(a.val_) + static_cast<__uint128_t>(b.val_));
+        return r;
+    }
+    [[nodiscard]] friend constexpr Int128 operator-(Int128 a, Int128 b) noexcept {
+        Int128 r;
+        r.val_ = static_cast<__int128>(
+            static_cast<__uint128_t>(a.val_) - static_cast<__uint128_t>(b.val_));
+        return r;
+    }
+    [[nodiscard]] friend constexpr Int128 operator*(Int128 a, Int128 b) noexcept {
+        Int128 r;
+        r.val_ = static_cast<__int128>(
+            static_cast<__uint128_t>(a.val_) * static_cast<__uint128_t>(b.val_));
+        return r;
+    }
+    [[nodiscard]] friend constexpr Int128 operator/(Int128 a, Int128 b) noexcept {
+        if (!b) return Int128();
+        if (a.val_ == std::numeric_limits<__int128>::min() && b.val_ == -1) {
+            return a;
+        }
+        Int128 r;
+        r.val_ = a.val_ / b.val_;
+        return r;
+    }
+    [[nodiscard]] friend constexpr Int128 operator%(Int128 a, Int128 b) noexcept {
+        if (!b) return Int128();
+        if (a.val_ == std::numeric_limits<__int128>::min() && b.val_ == -1) {
+            return Int128();
+        }
+        Int128 r;
+        r.val_ = a.val_ % b.val_;
+        return r;
+    }
+    [[nodiscard]] friend constexpr Int128 operator-(Int128 a) noexcept {
+        Int128 r;
+        r.val_ = static_cast<__int128>(0 - static_cast<__uint128_t>(a.val_));
+        return r;
+    }
     [[nodiscard]] friend constexpr Int128 operator<<(Int128 a, int bits) noexcept {
         if (bits >= 128 || bits < 0) return Int128(0);
         Int128 r;

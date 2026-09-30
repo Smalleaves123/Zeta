@@ -22,17 +22,17 @@ zeta::Uint128 ReadUint128(const std::uint8_t* data, std::size_t size,
 
 zeta::Int128 ReadInt128(const std::uint8_t* data, std::size_t size,
                         std::size_t offset) {
-    std::int64_t hi = 0;
+    std::uint64_t hi = 0;
     std::uint64_t lo = 0;
     for (std::size_t i = 0; i < 8; ++i) {
         hi <<= 8;
-        if (offset + i < size) hi |= static_cast<std::int64_t>(data[offset + i]);
+        if (offset + i < size) hi |= data[offset + i];
     }
     for (std::size_t i = 0; i < 8; ++i) {
         lo <<= 8;
         if (offset + 8 + i < size) lo |= data[offset + 8 + i];
     }
-    return zeta::Int128::FromPair(hi, lo);
+    return zeta::Int128::FromPair(static_cast<std::int64_t>(hi), lo);
 }
 
 } // namespace

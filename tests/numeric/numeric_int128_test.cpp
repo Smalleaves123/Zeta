@@ -162,6 +162,9 @@ TEST_CASE("int128: Abs", "[int128][ctor]") {
     Int128 neg(-42);
     REQUIRE(pos.Abs() == Uint128(42));
     REQUIRE(neg.Abs() == Uint128(42));
+
+    const Int128 wide = Int128::FromPair(1, 0);
+    REQUIRE(wide.Abs() == Uint128::FromPair(1, 0));
 }
 
 // ── Arithmetic ────────────────────────────────────────────────────

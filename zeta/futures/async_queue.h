@@ -9,6 +9,8 @@
 
 #include <cstddef>
 #include <deque>
+#include <iterator>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -19,11 +21,16 @@ namespace zeta {
 
 template <typename T>
 class AsyncQueue {
+    struct Waiter;
+    using WaiterPtr = std::shared_ptr<Waiter>;
+    using WaiterList = std::list<WaiterPtr>;
+
     struct Waiter {
         explicit Waiter(Promise<T> promise) : promise(std::move(promise)) {}
 
         Promise<T> promise;
         CancellationRegistration cancellation;
+        WaiterList::iterator position;
         bool active = true;
     };
 
@@ -33,12 +40,17 @@ class AsyncQueue {
         const std::size_t capacity;
         std::mutex mutex;
         std::deque<T> values;
-        std::deque<std::shared_ptr<Waiter>> waiters;
+        WaiterList waiters;
         bool closed = false;
         Status close_status = CancelledError("async queue closed");
     };
 
 public:
+    /// Creates an asynchronous queue.
+    ///
+    /// A zero capacity creates an unbounded queue. A non-zero capacity limits
+    /// buffered values; Send() returns ResourceExhaustedError when that limit
+    /// is reached and no receiver is waiting.
     explicit AsyncQueue(std::size_t capacity = 0)
         : state_(std::make_shared<State>(capacity)) {}
 
@@ -72,6 +84,7 @@ public:
                 error = state_->close_status;
             } else {
                 state_->waiters.push_back(waiter);
+                waiter->position = std::prev(state_->waiters.end());
                 queued = true;
             }
         }
@@ -90,13 +103,7 @@ public:
                         std::lock_guard<std::mutex> lock(state->mutex);
                         if (waiter->active) {
                             waiter->active = false;
-                            for (auto it = state->waiters.begin();
-                                 it != state->waiters.end(); ++it) {
-                                if (it->get() == waiter.get()) {
-                                    state->waiters.erase(it);
-                                    break;
-                                }
-                            }
+                            state->waiters.erase(waiter->position);
                             cancel = true;
                         }
                     }
@@ -155,10 +162,14 @@ public:
         return value;
     }
 
+    /// Closes the queue and resolves all pending receivers with `reason`.
+    /// Values already buffered remain available to later Receive() calls. Once
+    /// the buffer is drained, Receive() returns the close status. Repeated
+    /// calls have no effect.
     void Close(Status reason = CancelledError("async queue closed")) {
         if (reason.ok()) reason = CancelledError("async queue closed");
 
-        std::deque<std::shared_ptr<Waiter>> waiters;
+        WaiterList waiters;
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (state_->closed) return;
@@ -185,11 +196,7 @@ public:
 
     [[nodiscard]] std::size_t PendingReceivers() const noexcept {
         std::lock_guard<std::mutex> lock(state_->mutex);
-        std::size_t count = 0;
-        for (const auto& waiter : state_->waiters) {
-            if (waiter->active) ++count;
-        }
-        return count;
+        return state_->waiters.size();
     }
 
 private:

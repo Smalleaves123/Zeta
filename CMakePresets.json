@@ -112,6 +112,25 @@
                 "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer -g",
                 "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread"
             }
+        },
+        {
+            "name": "ci-tsan",
+            "displayName": "CI ThreadSanitizer",
+            "description": "Debug build with ThreadSanitizer and warnings-as-errors",
+            "inherits": ["tsan", "ci-base"],
+            "binaryDir": "${sourceDir}/build/ci-tsan"
+        },
+        {
+            "name": "bench-smoke",
+            "displayName": "Benchmark Smoke",
+            "description": "Release benchmark targets without the test suite",
+            "generator": "Unix Makefiles",
+            "binaryDir": "${sourceDir}/build/bench-smoke",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "ZETA_BUILD_TESTS": "OFF",
+                "ZETA_BUILD_BENCHMARKS": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -154,6 +173,14 @@
         {
             "name": "tsan",
             "configurePreset": "tsan"
+        },
+        {
+            "name": "ci-tsan",
+            "configurePreset": "ci-tsan"
+        },
+        {
+            "name": "bench-smoke",
+            "configurePreset": "bench-smoke"
         }
     ],
     "testPresets": [
@@ -216,6 +243,13 @@
         {
             "name": "ci-ubsan",
             "configurePreset": "ci-ubsan",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "ci-tsan",
+            "configurePreset": "ci-tsan",
             "output": {
                 "outputOnFailure": true
             }

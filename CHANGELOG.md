@@ -44,6 +44,19 @@ All notable changes to Zeta are documented here.
   reducing steady-state bookkeeping allocations without changing its API.
 - `ByteBuffer` append now reuses available tail capacity before compacting a
   consumed prefix, reducing data movement in streaming read/consume loops.
+- Added synchronization and asynchronous queue benchmarks covering SPSC/MPMC
+  throughput, blocking channel drain, buffering, pending receives, and waiter
+  cancellation batches.
+- `AsyncQueue` removes cancelled waiters through stable list iterators, avoiding
+  a linear scan of all pending receivers during cancellation.
+- Added a CI ThreadSanitizer preset and Linux Clang workflow job for the
+  concurrency test suite.
+- Added portable fuzz smoke coverage for flat hash containers, `ByteBuffer`,
+  and `AsyncQueue` operation sequences.
+- Added a benchmark smoke CI job for hash, container/memory, and concurrency
+  hot paths.
+- Fixed built-in `Int128::Abs()` truncation for values with non-zero high bits
+  and removed signed-overflow undefined behavior from fixed-width arithmetic.
 
 ## [0.13.0] - 2026-07-14
 

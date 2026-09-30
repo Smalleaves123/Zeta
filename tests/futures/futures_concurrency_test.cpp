@@ -9,6 +9,7 @@
 #include <exception>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 TEST_CASE("CancellationToken: registrations run once and can be reset",
           "[futures][cancellation]") {
@@ -217,5 +218,129 @@ TEST_CASE("AsyncQueue: send and cancellation race safely",
         REQUIRE((result.ok() ||
                  result.status().code() == zeta::StatusCode::kCancelled));
         queue.Close();
+    }
+}
+
+TEST_CASE("AsyncQueue: removes cancelled waiters in place",
+          "[futures][async_queue][cancel][stress]") {
+    constexpr std::size_t kWaiters = 128;
+    zeta::AsyncQueue<int> queue;
+    std::vector<zeta::CancellationSource> sources(kWaiters);
+    std::vector<zeta::Future<int>> futures;
+    futures.reserve(kWaiters);
+
+    for (std::size_t index = 0; index != kWaiters; ++index) {
+        futures.push_back(queue.Receive(sources[index].GetToken()));
+    }
+    REQUIRE(queue.PendingReceivers() == kWaiters);
+
+    for (std::size_t index = 0; index != kWaiters; index += 2) {
+        REQUIRE(sources[index].RequestCancellation());
+    }
+    REQUIRE(queue.PendingReceivers() == kWaiters / 2);
+
+    for (std::size_t index = 1; index < kWaiters; index += 2) {
+        REQUIRE(queue.Send(static_cast<int>(index)).ok());
+    }
+
+    for (std::size_t index = 0; index != kWaiters; ++index) {
+        auto result = std::move(futures[index]).Get();
+        if (index % 2 == 0) {
+            REQUIRE_FALSE(result.ok());
+            REQUIRE(result.status().code() == zeta::StatusCode::kCancelled);
+        } else {
+            REQUIRE(result.ok());
+            REQUIRE(result.value() == static_cast<int>(index));
+        }
+    }
+}
+
+TEST_CASE("AsyncQueue: close resolves all pending receivers",
+          "[futures][async_queue][close]") {
+    constexpr std::size_t kWaiters = 64;
+    zeta::AsyncQueue<int> queue;
+    std::vector<zeta::Future<int>> futures;
+    futures.reserve(kWaiters);
+
+    for (std::size_t index = 0; index != kWaiters; ++index) {
+        futures.push_back(queue.Receive());
+    }
+    REQUIRE(queue.PendingReceivers() == kWaiters);
+
+    queue.Close(zeta::UnavailableError("producer stopped"));
+    REQUIRE(queue.IsClosed());
+    REQUIRE(queue.PendingReceivers() == 0);
+
+    for (auto& future : futures) {
+        auto result = std::move(future).Get();
+        REQUIRE_FALSE(result.ok());
+        REQUIRE(result.status().code() == zeta::StatusCode::kUnavailable);
+        REQUIRE(result.status().message() == "producer stopped");
+    }
+}
+
+TEST_CASE("AsyncQueue: close preserves buffered values",
+          "[futures][async_queue][close][buffer]") {
+    zeta::AsyncQueue<int> queue(2);
+    REQUIRE(queue.Send(7).ok());
+    REQUIRE(queue.Send(8).ok());
+
+    queue.Close(zeta::CancelledError("done"));
+    REQUIRE(queue.IsClosed());
+    REQUIRE(queue.Size() == 2);
+
+    auto first = std::move(queue.Receive()).Get();
+    auto second = std::move(queue.Receive()).Get();
+    REQUIRE(first.ok());
+    REQUIRE(second.ok());
+    REQUIRE(first.value() == 7);
+    REQUIRE(second.value() == 8);
+
+    auto closed = std::move(queue.Receive()).Get();
+    REQUIRE_FALSE(closed.ok());
+    REQUIRE(closed.status().code() == zeta::StatusCode::kCancelled);
+    REQUIRE(queue.Size() == 0);
+}
+
+TEST_CASE("AsyncQueue: send close and cancellation race resolves once",
+          "[futures][async_queue][race][stress]") {
+    for (int iteration = 0; iteration != 200; ++iteration) {
+        zeta::AsyncQueue<int> queue;
+        zeta::CancellationSource source;
+        auto pending = queue.Receive(source.GetToken());
+        std::atomic<bool> start{false};
+
+        std::thread sender([&queue, &start, iteration] {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            (void)queue.Send(iteration);
+        });
+        std::thread canceller([&source, &start] {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            (void)source.RequestCancellation();
+        });
+        std::thread closer([&queue, &start] {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            queue.Close(zeta::UnavailableError("closed concurrently"));
+        });
+
+        start.store(true, std::memory_order_release);
+        sender.join();
+        canceller.join();
+        closer.join();
+
+        auto result = std::move(pending).Get();
+        if (result.ok()) {
+            REQUIRE(result.value() == iteration);
+        } else {
+            REQUIRE((result.status().code() == zeta::StatusCode::kCancelled ||
+                     result.status().code() == zeta::StatusCode::kUnavailable));
+        }
+        REQUIRE(queue.PendingReceivers() == 0);
     }
 }

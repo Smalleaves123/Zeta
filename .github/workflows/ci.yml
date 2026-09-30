@@ -62,6 +62,26 @@ jobs:
       - name: Test
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
 
+  # ── Linux: Clang ThreadSanitizer ──────────────────────────
+  linux-clang-tsan:
+    name: Linux Clang 18 ThreadSanitizer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang 18
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 18
+          echo "CC=clang-18" >> $GITHUB_ENV
+          echo "CXX=clang++-18" >> $GITHUB_ENV
+      - name: Configure
+        run: cmake --preset ci-tsan
+      - name: Build
+        run: cmake --build --preset ci-tsan
+      - name: Test
+        run: ctest --preset ci-tsan --output-on-failure
+
   # ── macOS: AppleClang ──────────────────────────────────────
   macos:
     name: macOS ${{ matrix.arch }} ${{ matrix.preset }}
@@ -160,9 +180,30 @@ jobs:
             container_inlined_vector_fuzz
             container_btree_map_fuzz
             container_node_hash_map_fuzz
+            container_flat_hash_map_fuzz
+            container_flat_hash_set_fuzz
+            memory_byte_buffer_fuzz
+            futures_async_queue_fuzz
             crc32c_fuzz
             random_random_fuzz
           )
           for target in "${targets[@]}"; do
             ./build/fuzz-smoke/fuzz/${target}
           done
+
+  benchmark-smoke:
+    name: Benchmark Smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset bench-smoke
+      - name: Build benchmark targets
+        run: >
+          cmake --build --preset bench-smoke --parallel 4
+          --target flat_hash_map_bench container_memory_bench concurrency_bench
+      - name: Run benchmark smoke tests
+        run: |
+          ./build/bench-smoke/benchmarks/flat_hash_map_bench --benchmark_min_time=0.001s
+          ./build/bench-smoke/benchmarks/container_memory_bench --benchmark_min_time=0.001s
+          ./build/bench-smoke/benchmarks/concurrency_bench --benchmark_min_time=0.001s

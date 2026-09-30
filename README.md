@@ -67,6 +67,10 @@ cmake --build build-fuzz
 ./build-fuzz/fuzz/trace_context_fuzz
 ./build-fuzz/fuzz/container_btree_map_fuzz
 ./build-fuzz/fuzz/container_node_hash_map_fuzz
+./build-fuzz/fuzz/container_flat_hash_map_fuzz
+./build-fuzz/fuzz/container_flat_hash_set_fuzz
+./build-fuzz/fuzz/memory_byte_buffer_fuzz
+./build-fuzz/fuzz/futures_async_queue_fuzz
 ./build-fuzz/fuzz/crc32c_fuzz
 ./build-fuzz/fuzz/random_random_fuzz
 ```
@@ -943,6 +947,18 @@ cmake --build build-bench --target flat_hash_map_bench container_memory_bench
 `operator new`, `ObjectPool` versus new/delete, and `ByteBuffer` append/consume
 paths. The pool benchmarks reserve their steady-state capacity before timing so
 allocation growth is measured separately from reuse.
+
+Concurrency queue baselines can be built and run with:
+
+```bash
+cmake --build build-bench --target concurrency_bench
+./build-bench/benchmarks/concurrency_bench --benchmark_min_time=0.01s
+```
+
+`concurrency_bench` covers lock-free queue SPSC/MPMC throughput, mutex queue
+contention, blocking channel send/receive and close/drain behavior, plus
+`AsyncQueue` pending receives, cancellation, waiter cancellation batches, and
+bounded/unbounded buffering.
 
 | Benchmark | `std::vector` | `zeta::InlinedVector<T,8>` | Benefit |
 |-----------|:---:|:---:|:---:|
