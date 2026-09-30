@@ -59,6 +59,8 @@ All notable changes to Zeta are documented here.
   and removed signed-overflow undefined behavior from fixed-width arithmetic.
 - Cancellation registrations now unlink callback nodes in constant time instead
   of scanning every registered callback during reset.
+- `ByteBuffer::Append()` now safely handles spans that alias the buffer's own
+  readable storage, including append operations that compact or grow it.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

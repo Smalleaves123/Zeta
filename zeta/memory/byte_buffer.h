@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -72,6 +73,14 @@ public:
 
     void Append(std::span<const std::byte> bytes) {
         if (bytes.empty()) return;
+        // A view returned by ReadableBytes() may alias storage_.  Copy aliased
+        // input before compaction or vector growth invalidates that view, and
+        // before vector::insert sees iterators from the destination vector.
+        if (AliasesStorage(bytes)) {
+            const std::vector<std::byte> copy(bytes.begin(), bytes.end());
+            Append(std::span<const std::byte>(copy.data(), copy.size()));
+            return;
+        }
         // Keep the consumed prefix as reusable headroom while there is still
         // enough tail capacity.  Compact only when an append would otherwise
         // grow the vector; this avoids repeatedly moving a large readable
@@ -123,6 +132,18 @@ public:
     }
 
 private:
+    [[nodiscard]] bool AliasesStorage(
+        std::span<const std::byte> bytes) const noexcept {
+        if (storage_.empty()) return false;
+        const auto storage_begin =
+            reinterpret_cast<std::uintptr_t>(storage_.data());
+        const auto storage_end = storage_begin + storage_.size();
+        const auto bytes_begin =
+            reinterpret_cast<std::uintptr_t>(bytes.data());
+        const auto bytes_end = bytes_begin + bytes.size();
+        return bytes_begin < storage_end && bytes_end > storage_begin;
+    }
+
     void Compact() {
         if (read_offset_ == 0) return;
         if (read_offset_ == storage_.size()) {

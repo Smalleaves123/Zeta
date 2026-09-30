@@ -27,7 +27,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     std::size_t offset = 0;
 
     for (std::size_t index = 0; index < size; ++index) {
-        const auto op = data[index] % 6U;
+        const auto op = data[index] % 7U;
         const std::size_t count =
             std::min<std::size_t>(data[index] % 16U, size - index);
 
@@ -62,6 +62,16 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                 __builtin_trap();
             }
             break;
+        case 6: {
+            const std::size_t duplicate =
+                actual.Size() == 0 ? 0 : data[index] % (actual.Size() + 1);
+            if (duplicate != 0) {
+                actual.Append(actual.ReadableBytes().first(duplicate));
+                expected.insert(expected.end(), expected.begin() + offset,
+                                expected.begin() + offset + duplicate);
+            }
+            break;
+        }
         default:
             break;
         }

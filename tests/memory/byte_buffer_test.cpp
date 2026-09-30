@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string_view>
@@ -55,4 +56,40 @@ TEST_CASE("ByteBuffer: rejects consuming beyond readable data",
 
     buffer.Clear();
     REQUIRE(buffer.Empty());
+}
+
+TEST_CASE("ByteBuffer: appends its own readable bytes while compacting",
+          "[memory][byte_buffer]") {
+    zeta::ByteBuffer buffer(8);
+    buffer.Append("abcdefgh");
+    REQUIRE(buffer.Consume(2));
+
+    buffer.Append(buffer.ReadableBytes());
+    REQUIRE(buffer.ReadableView().AsStringView() == "cdefghcdefgh");
+}
+
+TEST_CASE("ByteBuffer: appends its own string slice while growing",
+          "[memory][byte_buffer]") {
+    zeta::ByteBuffer buffer(8);
+    buffer.Append("abcdefgh");
+
+    buffer.Append(buffer.ReadableView().Subspan(2, 4).AsStringView());
+    REQUIRE(buffer.ReadableView().AsStringView() == "abcdefghcdef");
+}
+
+TEST_CASE("ByteBuffer: appends its own binary slice with spare capacity",
+          "[memory][byte_buffer]") {
+    zeta::ByteBuffer buffer(32);
+    const std::array<std::byte, 4> binary{
+        std::byte{0x00}, std::byte{0x7f}, std::byte{0x80}, std::byte{0xff}};
+    buffer.Append(binary);
+    REQUIRE(buffer.Consume(1));
+
+    buffer.Append(buffer.ReadableBytes().subspan(1, 2));
+    const std::array<std::byte, 5> expected{
+        std::byte{0x7f}, std::byte{0x80}, std::byte{0xff},
+        std::byte{0x80}, std::byte{0xff}};
+    REQUIRE(std::equal(buffer.ReadableBytes().begin(),
+                       buffer.ReadableBytes().end(), expected.begin(),
+                       expected.end()));
 }
