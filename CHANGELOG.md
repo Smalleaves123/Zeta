@@ -61,6 +61,7 @@ All notable changes to Zeta are documented here.
   of scanning every registered callback during reset.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
+- Added a Windows MSVC 2022 configure, build, and test preset to CI.
 
 ## [0.13.0] - 2026-07-14
 

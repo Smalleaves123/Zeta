@@ -108,6 +108,19 @@ jobs:
       - name: Test
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
 
+  # ── Windows: MSVC ──────────────────────────────────────────
+  windows-msvc:
+    name: Windows MSVC 2022
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset windows-msvc
+      - name: Build
+        run: cmake --build --preset windows-msvc --parallel 4
+      - name: Test
+        run: ctest --preset windows-msvc --output-on-failure
+
   package-smoke:
     name: Package Smoke Test
     runs-on: ubuntu-24.04

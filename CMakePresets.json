@@ -121,6 +121,20 @@
             "binaryDir": "${sourceDir}/build/ci-tsan"
         },
         {
+            "name": "windows-msvc",
+            "displayName": "Windows MSVC",
+            "description": "Windows Release build with tests enabled",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "x64",
+            "binaryDir": "${sourceDir}/build/windows-msvc",
+            "cacheVariables": {
+                "ZETA_BUILD_TESTS": "ON",
+                "ZETA_BUILD_BENCHMARKS": "OFF",
+                "ZETA_BUILD_EXAMPLES": "OFF",
+                "ZETA_BUILD_FUZZERS": "OFF"
+            }
+        },
+        {
             "name": "bench-smoke",
             "displayName": "Benchmark Smoke",
             "description": "Release benchmark targets without the test suite",
@@ -177,6 +191,11 @@
         {
             "name": "ci-tsan",
             "configurePreset": "ci-tsan"
+        },
+        {
+            "name": "windows-msvc",
+            "configurePreset": "windows-msvc",
+            "configuration": "Release"
         },
         {
             "name": "bench-smoke",
@@ -250,6 +269,14 @@
         {
             "name": "ci-tsan",
             "configurePreset": "ci-tsan",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "windows-msvc",
+            "configurePreset": "windows-msvc",
+            "configuration": "Release",
             "output": {
                 "outputOnFailure": true
             }
