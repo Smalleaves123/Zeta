@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <functional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -45,6 +46,11 @@ class InlinedVector {
     }
     const T* inline_ptr() const noexcept {
         return reinterpret_cast<const T*>(inline_buf_);
+    }
+
+    [[nodiscard]] bool aliases_element(const T* value) const noexcept {
+        std::less<const T*> less;
+        return !less(value, data_) && !less(data_ + size_, value);
     }
 
     static T* allocate_heap(size_t count) {
@@ -308,12 +314,26 @@ public:
 
     // ── Modifiers ─────────────────────────────────────────────────
     void push_back(const T& v) {
+        if (size_ >= capacity_ && aliases_element(&v)) {
+            T copy(v);
+            grow();
+            ::new (data_ + size_) T(std::move(copy));
+            ++size_;
+            return;
+        }
         if (size_ >= capacity_) grow();
         ::new (data_ + size_) T(v);
         ++size_;
     }
 
     void push_back(T&& v) {
+        if (size_ >= capacity_ && aliases_element(&v)) {
+            T moved(std::move(v));
+            grow();
+            ::new (data_ + size_) T(std::move(moved));
+            ++size_;
+            return;
+        }
         if (size_ >= capacity_) grow();
         ::new (data_ + size_) T(std::move(v));
         ++size_;
@@ -333,10 +353,18 @@ public:
     }
 
     iterator insert(const_iterator pos, const T& v) {
+        if (aliases_element(&v)) {
+            T copy(v);
+            return emplace(pos, std::move(copy));
+        }
         return emplace(pos, v);
     }
 
     iterator insert(const_iterator pos, T&& v) {
+        if (aliases_element(&v)) {
+            T moved(std::move(v));
+            return emplace(pos, std::move(moved));
+        }
         return emplace(pos, std::move(v));
     }
 
@@ -410,6 +438,15 @@ public:
         if (n < size_) {
             for (size_t i = n; i < size_; ++i) data_[i].~T();
         } else if (n > size_) {
+            if (n > capacity_ && aliases_element(&val)) {
+                T copy(val);
+                reserve(n);
+                for (size_t i = size_; i < n; ++i) {
+                    ::new (data_ + i) T(copy);
+                    ++size_;
+                }
+                return;
+            }
             reserve(n);
             for (size_t i = size_; i < n; ++i) {
                 ::new (data_ + i) T(val);

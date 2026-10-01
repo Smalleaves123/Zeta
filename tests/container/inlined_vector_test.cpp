@@ -146,6 +146,37 @@ TEST_CASE("InlinedVector: data() after heap transition", "[inlined_vector]") {
     REQUIRE(v.data()[3] == 4);
 }
 
+TEST_CASE("InlinedVector: push_back preserves aliased value across growth",
+          "[inlined_vector][alias]") {
+    zeta::InlinedVector<std::string, 2> values = {"first", "second"};
+
+    values.push_back(values[0]);
+
+    REQUIRE(values[2] == "first");
+}
+
+TEST_CASE("InlinedVector: resize preserves aliased fill value across growth",
+          "[inlined_vector][alias]") {
+    zeta::InlinedVector<std::string, 2> values = {"first", "second"};
+
+    values.resize(4, values[0]);
+
+    REQUIRE(values[2] == "first");
+    REQUIRE(values[3] == "first");
+}
+
+TEST_CASE("InlinedVector: insert preserves aliased value while shifting",
+          "[inlined_vector][alias]") {
+    zeta::InlinedVector<std::string, 4> values = {"first", "second", "third"};
+
+    values.insert(values.begin(), values[1]);
+
+    REQUIRE(values[0] == "second");
+    REQUIRE(values[1] == "first");
+    REQUIRE(values[2] == "second");
+    REQUIRE(values[3] == "third");
+}
+
 TEST_CASE("InlinedVector: heap storage honors over-aligned element types",
           "[inlined_vector][alignment]") {
     zeta::InlinedVector<OverAlignedItem, 2> values;
