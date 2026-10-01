@@ -67,6 +67,8 @@ All notable changes to Zeta are documented here.
   values during allocation and rehash.
 - `InlinedVector` now preserves values when insertion, append, or resize
   arguments alias existing elements across a reallocation or shift.
+- Direct `InlinedVector::emplace()` calls now receive the same protection for
+  single-element arguments that alias existing storage.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

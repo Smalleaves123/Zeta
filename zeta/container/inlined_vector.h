@@ -24,6 +24,7 @@
 #include <new>
 #include <functional>
 #include <stdexcept>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -370,6 +371,23 @@ public:
 
     template <typename... Args>
     iterator emplace(const_iterator pos, Args&&... args) {
+        if constexpr (sizeof...(Args) == 1) {
+            auto forwarded_args =
+                std::forward_as_tuple(std::forward<Args>(args)...);
+            using Argument = decltype(std::get<0>(forwarded_args));
+            if constexpr (std::is_same_v<std::remove_cvref_t<Argument>, T>) {
+                const T* argument = std::addressof(std::get<0>(forwarded_args));
+                if (aliases_element(argument)) {
+                    if constexpr (std::is_lvalue_reference_v<Argument>) {
+                        T copy(std::get<0>(forwarded_args));
+                        return emplace(pos, std::move(copy));
+                    } else {
+                        T moved(std::move(std::get<0>(forwarded_args)));
+                        return emplace(pos, std::move(moved));
+                    }
+                }
+            }
+        }
         size_t idx = static_cast<size_t>(pos - data_);
         if (size_ >= capacity_) {
             size_t new_cap = (capacity_ > std::numeric_limits<size_t>::max() / 2)

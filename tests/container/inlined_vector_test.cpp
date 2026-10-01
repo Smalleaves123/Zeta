@@ -177,6 +177,17 @@ TEST_CASE("InlinedVector: insert preserves aliased value while shifting",
     REQUIRE(values[3] == "third");
 }
 
+TEST_CASE("InlinedVector: emplace preserves aliased value while shifting",
+          "[inlined_vector][alias]") {
+    zeta::InlinedVector<std::string, 2> values = {"first", "second"};
+
+    values.emplace(values.begin(), values[1]);
+
+    REQUIRE(values[0] == "second");
+    REQUIRE(values[1] == "first");
+    REQUIRE(values[2] == "second");
+}
+
 TEST_CASE("InlinedVector: heap storage honors over-aligned element types",
           "[inlined_vector][alignment]") {
     zeta::InlinedVector<OverAlignedItem, 2> values;
