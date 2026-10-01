@@ -63,6 +63,8 @@ All notable changes to Zeta are documented here.
   readable storage, including append operations that compact or grow it.
 - `FixedArray` and `InlinedVector` now use aligned heap allocation for
   over-aligned element types.
+- Flat hash table slots now preserve alignment for over-aligned map keys and
+  values during allocation and rehash.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

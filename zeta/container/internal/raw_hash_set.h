@@ -557,9 +557,20 @@ private:
         for (size_t i = 0; i < capacity_; ++i)
             if (ctrl_[i] != kEmpty && ctrl_[i] != kDeleted)
                 slots_[i].~stored_value_type();
-        ::operator delete(slots_);
+        DeallocateSlots(slots_);
         ::operator delete(ctrl_);
         reset_layout();
+    }
+
+    static stored_value_type* AllocateSlots(size_t count) {
+        return static_cast<stored_value_type*>(
+            ::operator new(sizeof(stored_value_type) * count,
+                           std::align_val_t(alignof(stored_value_type))));
+    }
+
+    static void DeallocateSlots(stored_value_type* slots) noexcept {
+        ::operator delete(
+            slots, std::align_val_t(alignof(stored_value_type)));
     }
 
     static size_t next_power_of_2(size_t n) noexcept {
@@ -579,16 +590,16 @@ private:
         if (new_capacity == capacity_ && deleted_ == 0) return;
 
         auto delete_ctrl = [](int8_t* p) noexcept { ::operator delete(p); };
-        auto delete_slots = [](stored_value_type* p) noexcept { ::operator delete(p); };
+        auto delete_slots = [](stored_value_type* p) noexcept {
+            DeallocateSlots(p);
+        };
 
         std::unique_ptr<int8_t, decltype(delete_ctrl)> new_ctrl_guard(
             static_cast<int8_t*>(::operator new(sizeof(int8_t) *
                                                 (new_capacity + kGroupWidth + 1))),
             delete_ctrl);
         std::unique_ptr<stored_value_type, decltype(delete_slots)> new_slots_guard(
-            static_cast<stored_value_type*>(
-                ::operator new(sizeof(stored_value_type) * new_capacity)),
-            delete_slots);
+            AllocateSlots(new_capacity), delete_slots);
 
         // Point the table at the new storage while we populate it, but do not
         // touch the old storage until the transfer has fully succeeded.
@@ -634,7 +645,7 @@ private:
                 if (old_ctrl[i] != kEmpty && old_ctrl[i] != kDeleted)
                     old_slots[i].~stored_value_type();
             }
-            ::operator delete(old_slots);
+            DeallocateSlots(old_slots);
             ::operator delete(old_ctrl);
         }
 

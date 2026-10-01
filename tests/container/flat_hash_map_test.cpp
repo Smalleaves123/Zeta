@@ -1,6 +1,7 @@
 #include "zeta/container/flat_hash_map.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstdint>
 #include <random>
 #include <unordered_map>
 #include <memory>
@@ -57,6 +58,10 @@ struct ThrowingCopyValue {
     ~ThrowingCopyValue() { --live_count; }
 };
 
+struct alignas(64) OverAlignedValue {
+    int value = 0;
+};
+
 // ═══════════════════════════════════════════════════════════════════
 // flat_hash_map tests
 // ═══════════════════════════════════════════════════════════════════
@@ -64,6 +69,17 @@ struct ThrowingCopyValue {
 TEST_CASE("flat_hash_map: default construction", "[map]") {
     zeta::flat_hash_map<int, std::string> m;
     REQUIRE(m.empty());
+}
+
+TEST_CASE("flat_hash_map: heap slots honor over-aligned mapped values",
+          "[map][alignment]") {
+    zeta::flat_hash_map<int, OverAlignedValue> values;
+    auto [it, inserted] = values.try_emplace(7);
+
+    REQUIRE(inserted);
+    REQUIRE(reinterpret_cast<std::uintptr_t>(&it->second) %
+                alignof(OverAlignedValue) ==
+            0);
 }
 
 TEST_CASE("flat_hash_map: insert and lookup", "[map]") {
