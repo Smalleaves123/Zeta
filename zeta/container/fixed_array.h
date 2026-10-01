@@ -197,8 +197,14 @@ private:
         if (count <= InlineElements) {
             data_ = InlinePtr();
         } else {
-            data_ = static_cast<pointer>(::operator new(sizeof(T) * count));
+            data_ = static_cast<pointer>(
+                ::operator new(sizeof(T) * count,
+                               std::align_val_t(alignof(T))));
         }
+    }
+
+    void DeallocateHeap() noexcept {
+        ::operator delete(data_, std::align_val_t(alignof(T)));
     }
 
     void InitDefault(size_type count) {
@@ -212,7 +218,7 @@ private:
         } catch (...) {
             DestroyConstructed(i);
             if (!IsInline()) {
-                ::operator delete(data_);
+                DeallocateHeap();
                 data_ = InlinePtr();
             }
             throw;
@@ -230,7 +236,7 @@ private:
         } catch (...) {
             DestroyConstructed(i);
             if (!IsInline()) {
-                ::operator delete(data_);
+                DeallocateHeap();
                 data_ = InlinePtr();
             }
             throw;
@@ -250,7 +256,7 @@ private:
         } catch (...) {
             DestroyConstructed(i);
             if (!IsInline()) {
-                ::operator delete(data_);
+                DeallocateHeap();
                 data_ = InlinePtr();
             }
             throw;
@@ -289,7 +295,7 @@ private:
     void Destroy() noexcept {
         DestroyConstructed(size_);
         if (!IsInline()) {
-            ::operator delete(data_);
+            DeallocateHeap();
         }
         data_ = InlinePtr();
         size_ = 0;

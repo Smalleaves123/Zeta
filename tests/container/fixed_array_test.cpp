@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <numeric>
 #include <stdexcept>
@@ -44,6 +45,10 @@ struct ThrowingItem {
         copy_calls = 0;
         copy_throw_after = -1;
     }
+};
+
+struct alignas(64) OverAlignedItem {
+    int value = 0;
 };
 
 } // namespace
@@ -143,4 +148,14 @@ TEST_CASE("FixedArray: construction cleans up on copy throw", "[fixed_array][exc
     ThrowingItem::copy_throw_after = 1;
     REQUIRE_THROWS_AS((zeta::FixedArray<ThrowingItem, 2>(3, ThrowingItem(7))), std::runtime_error);
     REQUIRE(ThrowingItem::live_count == 0);
+}
+
+TEST_CASE("FixedArray: heap storage honors over-aligned element types",
+          "[fixed_array][alignment]") {
+    zeta::FixedArray<OverAlignedItem, 2> values(3);
+
+    REQUIRE(values.size() == 3);
+    REQUIRE(reinterpret_cast<std::uintptr_t>(values.data()) %
+                alignof(OverAlignedItem) ==
+            0);
 }

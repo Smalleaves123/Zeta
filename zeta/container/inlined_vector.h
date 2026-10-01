@@ -47,9 +47,18 @@ class InlinedVector {
         return reinterpret_cast<const T*>(inline_buf_);
     }
 
+    static T* allocate_heap(size_t count) {
+        return static_cast<T*>(
+            ::operator new(sizeof(T) * count,
+                           std::align_val_t(alignof(T))));
+    }
+
+    static void deallocate_heap(T* data) noexcept {
+        ::operator delete(data, std::align_val_t(alignof(T)));
+    }
+
     void alloc_heap(size_t new_cap) {
-        T* new_data = static_cast<T*>(
-            ::operator new(sizeof(T) * new_cap));
+        T* new_data = allocate_heap(new_cap);
         size_t n = size_;
         size_t i = 0;
         try {
@@ -59,12 +68,12 @@ class InlinedVector {
         } catch (...) {
             // Destroy successfully moved elements in new storage.
             for (size_t j = 0; j < i; ++j) new_data[j].~T();
-            ::operator delete(new_data);
+            deallocate_heap(new_data);
             throw;
         }
         // All moves succeeded — destroy old elements and swap.
         for (i = 0; i < n; ++i) data_[i].~T();
-        if (!is_inline()) ::operator delete(data_);
+        if (!is_inline()) deallocate_heap(data_);
         data_ = new_data;
         capacity_ = new_cap;
     }
@@ -110,7 +119,7 @@ public:
             }
         } catch (...) {
             for (size_t j = 0; j < size_; ++j) data_[j].~T();
-            if (!is_inline()) ::operator delete(data_);
+            if (!is_inline()) deallocate_heap(data_);
             throw;
         }
     }
@@ -124,14 +133,14 @@ public:
             }
         } catch (...) {
             for (size_t j = 0; j < size_; ++j) data_[j].~T();
-            if (!is_inline()) ::operator delete(data_);
+            if (!is_inline()) deallocate_heap(data_);
             throw;
         }
     }
 
     ~InlinedVector() {
         clear();
-        if (!is_inline()) ::operator delete(data_);
+        if (!is_inline()) deallocate_heap(data_);
     }
 
     InlinedVector(const InlinedVector& other)
@@ -144,7 +153,7 @@ public:
             }
         } catch (...) {
             for (size_t j = 0; j < size_; ++j) data_[j].~T();
-            if (!is_inline()) ::operator delete(data_);
+            if (!is_inline()) deallocate_heap(data_);
             throw;
         }
     }
@@ -191,7 +200,7 @@ public:
         noexcept(std::is_nothrow_move_constructible_v<T>) {
         if (this != &other) {
             clear();
-            if (!is_inline()) ::operator delete(data_);
+            if (!is_inline()) deallocate_heap(data_);
 
             if (other.is_inline()) {
                 data_     = inline_ptr();
@@ -240,12 +249,12 @@ public:
                 throw;
             }
             for (i = 0; i < size_; ++i) old_data[i].~T();
-            ::operator delete(old_data);
+            deallocate_heap(old_data);
             data_ = inline_ptr();
             capacity_ = N;
         } else {
             // Reallocate to exact size
-            T* new_data = static_cast<T*>(::operator new(sizeof(T) * size_));
+            T* new_data = allocate_heap(size_);
             size_t i = 0;
             try {
                 for (; i < size_; ++i) {
@@ -253,11 +262,11 @@ public:
                 }
             } catch (...) {
                 for (size_t j = 0; j < i; ++j) new_data[j].~T();
-                ::operator delete(new_data);
+                deallocate_heap(new_data);
                 throw;
             }
             for (i = 0; i < size_; ++i) data_[i].~T();
-            ::operator delete(data_);
+            deallocate_heap(data_);
             data_ = new_data;
             capacity_ = size_;
         }
@@ -339,7 +348,7 @@ public:
                                  ? std::numeric_limits<size_t>::max()
                                  : capacity_ * 2;
             if (new_cap < 4) new_cap = 4;
-            T* new_data = static_cast<T*>(::operator new(sizeof(T) * new_cap));
+            T* new_data = allocate_heap(new_cap);
             size_t i = 0;
             size_t constructed = 0;
             try {
@@ -359,12 +368,12 @@ public:
             } catch (...) {
                 for (size_t j = 0; j < constructed; ++j)
                     new_data[j].~T();
-                ::operator delete(new_data);
+                deallocate_heap(new_data);
                 throw;
             }
             // All constructions succeeded — destroy old elements.
             for (i = 0; i < size_; ++i) data_[i].~T();
-            if (!is_inline()) ::operator delete(data_);
+            if (!is_inline()) deallocate_heap(data_);
             data_ = new_data;
             capacity_ = new_cap;
         } else {

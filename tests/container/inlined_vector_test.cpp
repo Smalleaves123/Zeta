@@ -1,6 +1,7 @@
 #include "zeta/container/inlined_vector.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -49,6 +50,10 @@ struct ThrowingItem {
         copy_throw_after = -1;
         move_throw_after = -1;
     }
+};
+
+struct alignas(64) OverAlignedItem {
+    int value = 0;
 };
 
 } // namespace
@@ -139,6 +144,19 @@ TEST_CASE("InlinedVector: data() after heap transition", "[inlined_vector]") {
     REQUIRE(v.data() != nullptr);
     REQUIRE(v.data()[0] == 1);
     REQUIRE(v.data()[3] == 4);
+}
+
+TEST_CASE("InlinedVector: heap storage honors over-aligned element types",
+          "[inlined_vector][alignment]") {
+    zeta::InlinedVector<OverAlignedItem, 2> values;
+    values.emplace_back();
+    values.emplace_back();
+    values.emplace_back();
+
+    REQUIRE(values.size() == 3);
+    REQUIRE(reinterpret_cast<std::uintptr_t>(values.data()) %
+                alignof(OverAlignedItem) ==
+            0);
 }
 
 TEST_CASE("InlinedVector: at()", "[inlined_vector]") {
