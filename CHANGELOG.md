@@ -77,6 +77,7 @@ All notable changes to Zeta are documented here.
 - `LockFreeQueue` now rejects capacities whose cell-array size would overflow.
 - String concatenation, joining, replacement, and `Cord` growth now check
   length additions before reserving or updating storage sizes.
+- `ByteBuffer` alias detection now uses overflow-safe pointer ordering.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

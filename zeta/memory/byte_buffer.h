@@ -6,7 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
+#include <functional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -135,13 +135,12 @@ private:
     [[nodiscard]] bool AliasesStorage(
         std::span<const std::byte> bytes) const noexcept {
         if (storage_.empty()) return false;
-        const auto storage_begin =
-            reinterpret_cast<std::uintptr_t>(storage_.data());
-        const auto storage_end = storage_begin + storage_.size();
-        const auto bytes_begin =
-            reinterpret_cast<std::uintptr_t>(bytes.data());
-        const auto bytes_end = bytes_begin + bytes.size();
-        return bytes_begin < storage_end && bytes_end > storage_begin;
+        const auto* storage_begin = storage_.data();
+        const auto* storage_end = storage_begin + storage_.size();
+        const auto* bytes_begin = bytes.data();
+        const auto* bytes_end = bytes_begin + bytes.size();
+        std::less<const std::byte*> less;
+        return less(bytes_begin, storage_end) && less(storage_begin, bytes_end);
     }
 
     void Compact() {
