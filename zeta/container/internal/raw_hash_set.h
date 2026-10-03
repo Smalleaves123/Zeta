@@ -12,6 +12,7 @@
 ///   - Exception-safe insert path
 
 #include <cassert>
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -306,14 +308,17 @@ public:
     size_t capacity()  const noexcept { return capacity_; }
     bool   empty()     const noexcept { return size_ == 0; }
     size_t max_size()  const noexcept {
-        // Capacity is always a power of 2, and the load factor is 7/8.
-        // The maximum representable power of 2 is SIZE_MAX/2 + 1, which
-        // limits the maximum number of elements to ~87.5% of that.
-        return (std::numeric_limits<size_t>::max() >> 3) * 7;
+        const size_t max_capacity = max_capacity_value();
+        return max_capacity - max_capacity / 8;
     }
 
     // ── Public rehash / reserve ───────────────────────────────────
-    void reserve(size_t n) { if (n > capacity_) rehash(n); }
+    void reserve(size_t n) {
+        if (n > max_size()) {
+            throw std::length_error("hash table capacity is too large");
+        }
+        if (n > capacity_) rehash(n);
+    }
     void rehash(size_t n)  { rehash_impl(n); }
 
     // ── Lookup (heterogeneous when Hash/KeyEq are transparent) ────
@@ -563,6 +568,10 @@ private:
     }
 
     static stored_value_type* AllocateSlots(size_t count) {
+        if (count > std::numeric_limits<size_t>::max() /
+                        sizeof(stored_value_type)) {
+            throw std::length_error("hash table capacity is too large");
+        }
         return static_cast<stored_value_type*>(
             ::operator new(sizeof(stored_value_type) * count,
                            std::align_val_t(alignof(stored_value_type))));
@@ -577,9 +586,41 @@ private:
         return bit_ceil(n);
     }
 
+    static constexpr size_t max_capacity_value() noexcept {
+        constexpr size_t max = std::numeric_limits<size_t>::max();
+        constexpr size_t control_overhead = kGroupWidth + 1;
+        constexpr size_t by_control = max > control_overhead
+                                           ? max - control_overhead
+                                           : 0;
+        constexpr size_t by_slots = max / sizeof(stored_value_type);
+        constexpr size_t allocatable = by_control < by_slots
+                                           ? by_control
+                                           : by_slots;
+        return bit_floor(allocatable);
+    }
+
+    static size_t checked_next_capacity(size_t capacity) {
+        const size_t max_capacity = max_capacity_value();
+        if (capacity == 0) return std::min<size_t>(16, max_capacity);
+        if (capacity > max_capacity / 2) {
+            throw std::length_error("hash table capacity is too large");
+        }
+        return capacity * 2;
+    }
+
     // ── Rehash ────────────────────────────────────────────────────
     void rehash_impl(size_t new_capacity) {
         new_capacity = next_power_of_2(new_capacity);
+        const size_t max_capacity = max_capacity_value();
+        if (new_capacity == 0 || new_capacity > max_capacity) {
+            throw std::length_error("hash table capacity is too large");
+        }
+        constexpr size_t control_overhead = kGroupWidth + 1;
+        if (new_capacity > std::numeric_limits<size_t>::max() -
+                               control_overhead) {
+            throw std::length_error("hash table capacity is too large");
+        }
+        const size_t control_count = new_capacity + control_overhead;
         int8_t* old_ctrl = ctrl_;
         stored_value_type* old_slots = slots_;
         size_t old_capacity = capacity_;
@@ -596,7 +637,7 @@ private:
 
         std::unique_ptr<int8_t, decltype(delete_ctrl)> new_ctrl_guard(
             static_cast<int8_t*>(::operator new(sizeof(int8_t) *
-                                                (new_capacity + kGroupWidth + 1))),
+                                                control_count)),
             delete_ctrl);
         std::unique_ptr<stored_value_type, decltype(delete_slots)> new_slots_guard(
             AllocateSlots(new_capacity), delete_slots);
@@ -609,7 +650,7 @@ private:
         size_ = 0;
         deleted_ = 0;
 
-        std::memset(ctrl_, kEmpty, new_capacity + kGroupWidth + 1);
+        std::memset(ctrl_, kEmpty, control_count);
 
         try {
             if (old_slots) {
@@ -745,9 +786,10 @@ private:
     std::pair<iterator, bool> emplace_new(const key_type& /*key*/,
                                           size_t hash_val,
                                           Args&&... args) {
-        if (capacity_ == 0 || size_ >= capacity_ * 7 / 8) {
-            rehash_impl(std::max<size_t>(capacity_ * 2, 16));
-        } else if (size_ + deleted_ >= capacity_ * 7 / 8) {
+        const size_t load_limit = capacity_ - capacity_ / 8;
+        if (capacity_ == 0 || size_ >= load_limit) {
+            rehash_impl(checked_next_capacity(capacity_));
+        } else if (size_ + deleted_ >= load_limit) {
             rehash_impl(capacity_);
         }
         size_t pos = prepare_insert(hash_val);

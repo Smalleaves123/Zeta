@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <memory>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <stdexcept>
@@ -76,6 +77,12 @@ TEST_CASE("flat_hash_set: default construction", "[set]") {
     zeta::flat_hash_set<int> s;
     REQUIRE(s.empty());
     REQUIRE(s.size() == 0);
+}
+
+TEST_CASE("flat_hash_set: rejects oversized reserve", "[set][capacity]") {
+    zeta::flat_hash_set<int> values;
+    REQUIRE_THROWS_AS(values.reserve(std::numeric_limits<std::size_t>::max()),
+                      std::length_error);
 }
 
 TEST_CASE("flat_hash_set: initializer_list construction", "[set]") {

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -57,6 +58,12 @@ TEST_CASE("FixedArray: default construction is empty", "[fixed_array]") {
     zeta::FixedArray<int, 4> values;
     REQUIRE(values.empty());
     REQUIRE(values.size() == 0);
+}
+
+TEST_CASE("FixedArray: rejects oversized allocation", "[fixed_array][capacity]") {
+    REQUIRE_THROWS_AS(
+        (zeta::FixedArray<int, 4>(std::numeric_limits<std::size_t>::max())),
+        std::length_error);
 }
 
 TEST_CASE("FixedArray: size constructor default-initializes elements", "[fixed_array]") {

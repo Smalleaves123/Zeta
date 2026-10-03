@@ -55,6 +55,9 @@ class InlinedVector {
     }
 
     static T* allocate_heap(size_t count) {
+        if (count > max_size_value()) {
+            throw std::length_error("InlinedVector capacity is too large");
+        }
         return static_cast<T*>(
             ::operator new(sizeof(T) * count,
                            std::align_val_t(alignof(T))));
@@ -62,6 +65,20 @@ class InlinedVector {
 
     static void deallocate_heap(T* data) noexcept {
         ::operator delete(data, std::align_val_t(alignof(T)));
+    }
+
+    static constexpr size_t max_size_value() noexcept {
+        return std::numeric_limits<size_t>::max() / sizeof(T);
+    }
+
+    [[nodiscard]] size_t next_capacity() const {
+        const size_t limit = max_size_value();
+        if (capacity_ >= limit) {
+            throw std::length_error("InlinedVector capacity is too large");
+        }
+        size_t new_cap = capacity_ > limit / 2 ? limit : capacity_ * 2;
+        if (new_cap < 4) new_cap = std::min<size_t>(4, limit);
+        return new_cap;
     }
 
     void alloc_heap(size_t new_cap) {
@@ -86,17 +103,14 @@ class InlinedVector {
     }
 
     void grow() {
-        size_t new_cap = (capacity_ > std::numeric_limits<size_t>::max() / 2)
-                             ? std::numeric_limits<size_t>::max()
-                             : capacity_ * 2;
-        if (new_cap < 4) new_cap = 4;
-        alloc_heap(new_cap);
+        alloc_heap(next_capacity());
     }
 
     void grow_to(size_t required) {
-        size_t new_cap = (capacity_ > std::numeric_limits<size_t>::max() / 2)
-                             ? std::numeric_limits<size_t>::max()
-                             : capacity_ * 2;
+        if (required > max_size_value()) {
+            throw std::length_error("InlinedVector capacity is too large");
+        }
+        size_t new_cap = next_capacity();
         if (new_cap < required) new_cap = required;
         alloc_heap(new_cap);
     }
@@ -233,9 +247,12 @@ public:
     size_t size()     const noexcept { return size_; }
     size_t capacity() const noexcept { return capacity_; }
     bool   empty()    const noexcept { return size_ == 0; }
-    size_t max_size() const noexcept { return std::numeric_limits<size_t>::max() / sizeof(T); }
+    size_t max_size() const noexcept { return max_size_value(); }
 
     void reserve(size_t n) {
+        if (n > max_size_value()) {
+            throw std::length_error("InlinedVector capacity is too large");
+        }
         if (n > capacity_) grow_to(n);
     }
 
@@ -390,10 +407,7 @@ public:
         }
         size_t idx = static_cast<size_t>(pos - data_);
         if (size_ >= capacity_) {
-            size_t new_cap = (capacity_ > std::numeric_limits<size_t>::max() / 2)
-                                 ? std::numeric_limits<size_t>::max()
-                                 : capacity_ * 2;
-            if (new_cap < 4) new_cap = 4;
+            size_t new_cap = next_capacity();
             T* new_data = allocate_heap(new_cap);
             size_t i = 0;
             size_t constructed = 0;

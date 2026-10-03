@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
 
 namespace {
 
@@ -38,6 +40,12 @@ TEST_CASE("MemoryPool: reuses aligned fixed-size blocks", "[memory][pool]") {
     pool.Deallocate(second);
     pool.Deallocate(first);
     REQUIRE(pool.Size() == 0);
+}
+
+TEST_CASE("MemoryPool: rejects chunk byte overflow", "[memory][pool][capacity]") {
+    zeta::MemoryPool pool(sizeof(std::uint64_t), alignof(std::uint64_t),
+                          std::numeric_limits<std::size_t>::max());
+    REQUIRE_THROWS_AS(pool.Reserve(1), std::bad_alloc);
 }
 
 TEST_CASE("ObjectPool: constructs and destroys typed values",

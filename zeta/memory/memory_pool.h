@@ -112,6 +112,10 @@ private:
     }
 
     void AddChunk() {
+        if (capacity_ >
+            std::numeric_limits<std::size_t>::max() - blocks_per_chunk_) {
+            throw std::bad_alloc();
+        }
         if (blocks_per_chunk_ >
             std::numeric_limits<std::size_t>::max() / block_size_) {
             throw std::bad_alloc();

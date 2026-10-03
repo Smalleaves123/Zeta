@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -92,6 +93,9 @@ public:
     }
 
     [[nodiscard]] size_type size() const noexcept { return size_; }
+    [[nodiscard]] size_type max_size() const noexcept {
+        return std::numeric_limits<size_type>::max() / sizeof(T);
+    }
     [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
     [[nodiscard]] pointer data() noexcept { return data_; }
     [[nodiscard]] const_pointer data() const noexcept { return data_; }
@@ -194,6 +198,9 @@ private:
     }
 
     void Allocate(size_type count) {
+        if (count > std::numeric_limits<size_type>::max() / sizeof(T)) {
+            throw std::length_error("FixedArray size is too large");
+        }
         if (count <= InlineElements) {
             data_ = InlinePtr();
         } else {

@@ -72,6 +72,8 @@ All notable changes to Zeta are documented here.
 - B-tree lookups now borrow stored keys instead of copying them through a
   `noexcept` accessor, avoiding unnecessary allocations and termination on a
   failed key copy.
+- Container capacity calculations now reject overflow and oversized requests
+  across `InlinedVector`, `FixedArray`, `MemoryPool`, and hash tables.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

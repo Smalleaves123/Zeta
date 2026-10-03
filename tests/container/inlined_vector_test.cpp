@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -216,6 +217,12 @@ TEST_CASE("InlinedVector: reserve", "[inlined_vector]") {
     v.reserve(100);
     REQUIRE(v.capacity() >= 100);
     REQUIRE(v.size() == 0);
+}
+
+TEST_CASE("InlinedVector: rejects oversized reserve", "[inlined_vector][capacity]") {
+    zeta::InlinedVector<int, 4> values;
+    REQUIRE_THROWS_AS(values.reserve(std::numeric_limits<std::size_t>::max()),
+                      std::length_error);
 }
 
 TEST_CASE("InlinedVector: reserve less than current", "[inlined_vector][edge]") {
