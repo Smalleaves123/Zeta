@@ -13,6 +13,7 @@
 ///   zeta::ConsumePrefix(&text, "--");               // mutates text in place
 
 #include "zeta/strings/ascii.h"
+#include "zeta/strings/internal/size_utils.h"
 
 #include <string>
 #include <string_view>
@@ -167,7 +168,8 @@ inline std::string StrReplaceFirst(std::string_view text,
     size_t pos = text.find(from);
     if (pos == std::string_view::npos) return std::string(text);
     std::string result;
-    result.reserve(text.size() - from.size() + to.size());
+    result.reserve(strings_internal::CheckedSizeAdd(
+        text.size() - from.size(), to.size()));
     result.append(text.data(), pos);
     result.append(to);
     result.append(text.data() + pos + from.size(),

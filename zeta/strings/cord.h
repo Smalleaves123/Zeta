@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "zeta/strings/internal/size_utils.h"
+
 namespace zeta {
 
 class Cord {
@@ -119,8 +121,9 @@ public:
 
     void Append(std::string_view text) {
         if (text.empty()) return;
+        const auto new_size = strings_internal::CheckedSizeAdd(size_, text.size());
         chunks_.emplace_back(text);
-        size_ += text.size();
+        size_ = new_size;
     }
 
     void Append(const char* text) {
@@ -129,30 +132,38 @@ public:
     }
 
     void Append(char c) {
+        const auto new_size = strings_internal::CheckedSizeAdd(size_, 1);
         chunks_.emplace_back(1, c);
-        ++size_;
+        size_ = new_size;
     }
 
     void Append(std::string text) {
         if (text.empty()) return;
-        size_ += text.size();
+        const auto new_size = strings_internal::CheckedSizeAdd(size_, text.size());
         chunks_.push_back(std::move(text));
+        size_ = new_size;
     }
 
     void Append(const Cord& other) {
         if (other.empty()) return;
-        chunks_.reserve(chunks_.size() + other.chunks_.size());
+        const auto new_chunk_count = strings_internal::CheckedSizeAdd(
+            chunks_.size(), other.chunks_.size());
+        const auto new_size = strings_internal::CheckedSizeAdd(size_, other.size_);
+        chunks_.reserve(new_chunk_count);
         chunks_.insert(chunks_.end(), other.chunks_.begin(), other.chunks_.end());
-        size_ += other.size_;
+        size_ = new_size;
     }
 
     void Append(Cord&& other) {
         if (other.empty()) return;
-        chunks_.reserve(chunks_.size() + other.chunks_.size());
+        const auto new_chunk_count = strings_internal::CheckedSizeAdd(
+            chunks_.size(), other.chunks_.size());
+        const auto new_size = strings_internal::CheckedSizeAdd(size_, other.size_);
+        chunks_.reserve(new_chunk_count);
         for (auto& chunk : other.chunks_) {
             chunks_.push_back(std::move(chunk));
         }
-        size_ += other.size_;
+        size_ = new_size;
         other.clear();
     }
 
@@ -165,7 +176,7 @@ public:
 
     void AppendTo(std::string* out) const {
         if (out == nullptr || empty()) return;
-        out->reserve(out->size() + size_);
+        out->reserve(strings_internal::CheckedSizeAdd(out->size(), size_));
         for (const auto& chunk : chunks_) {
             out->append(chunk);
         }

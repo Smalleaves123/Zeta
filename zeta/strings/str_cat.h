@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "zeta/strings/internal/alpha_num.h"
+#include "zeta/strings/internal/size_utils.h"
 
 namespace zeta {
 
@@ -28,7 +29,7 @@ std::string StrCat(const Args&... args) {
         strings_internal::AlphaNum(args)...};
     size_t total = 0;
     for (const auto& p : pieces) {
-        total += p.piece().size();
+        total = strings_internal::CheckedSizeAdd(total, p.piece().size());
     }
     std::string result;
     result.reserve(total);
@@ -48,8 +49,10 @@ void StrAppend(std::string& out, const Args&... args) {
     const strings_internal::AlphaNum pieces[] = {
         strings_internal::AlphaNum(args)...};
     size_t extra = 0;
-    for (const auto& p : pieces) extra += p.piece().size();
-    out.reserve(out.size() + extra);
+    for (const auto& p : pieces) {
+        extra = strings_internal::CheckedSizeAdd(extra, p.piece().size());
+    }
+    out.reserve(strings_internal::CheckedSizeAdd(out.size(), extra));
     for (const auto& p : pieces) {
         const auto sv = p.piece();
         out.append(sv.data(), sv.size());

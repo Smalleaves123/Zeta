@@ -14,4 +14,5 @@ zeta_module(strings
     ${CMAKE_CURRENT_SOURCE_DIR}/format.h
     ${CMAKE_CURRENT_SOURCE_DIR}/numbers.h
     ${CMAKE_CURRENT_SOURCE_DIR}/internal/alpha_num.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/internal/size_utils.h
 )

@@ -18,6 +18,8 @@
 #include <string_view>
 #include <type_traits>
 
+#include "zeta/strings/internal/size_utils.h"
+
 namespace zeta {
 
 namespace strings_internal {
@@ -58,8 +60,11 @@ std::string StrJoin(InputIt first, InputIt last, std::string_view delim) {
 
     size_t total = 0, count = 0;
     for (auto it = first; it != last; ++it) {
-        if (count > 0) total += delim_len;
-        total += strings_internal::element_size(*it);
+        if (count > 0) {
+            total = strings_internal::CheckedSizeAdd(total, delim_len);
+        }
+        total = strings_internal::CheckedSizeAdd(
+            total, strings_internal::element_size(*it));
         ++count;
     }
 

@@ -4,6 +4,9 @@
 #include <cfloat>
 #include <climits>
 #include <string>
+#include <limits>
+#include <stdexcept>
+#include <string_view>
 
 // ═══════════════════════════════════════════════════════════════════
 // StrCat
@@ -11,6 +14,12 @@
 
 TEST_CASE("StrCat: empty call", "[str_cat]") {
     REQUIRE(zeta::StrCat() == "");
+}
+
+TEST_CASE("StrCat: rejects length overflow", "[str_cat][capacity]") {
+    const std::string_view huge(
+        nullptr, std::numeric_limits<std::size_t>::max());
+    REQUIRE_THROWS_AS(zeta::StrCat(huge, huge), std::length_error);
 }
 
 TEST_CASE("StrCat: single string", "[str_cat]") {
@@ -144,4 +153,11 @@ TEST_CASE("StrAppend: empty args no-op", "[str_cat][edge]") {
     std::string out = "hello";
     zeta::StrAppend(out);
     REQUIRE(out == "hello");
+}
+
+TEST_CASE("StrAppend: rejects length overflow", "[str_cat][capacity]") {
+    const std::string_view huge(
+        nullptr, std::numeric_limits<std::size_t>::max());
+    std::string out;
+    REQUIRE_THROWS_AS(zeta::StrAppend(out, huge, huge), std::length_error);
 }

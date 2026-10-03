@@ -1,8 +1,10 @@
 #include "zeta/strings/str_utils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 
 using namespace std::literals;
 
@@ -247,6 +249,13 @@ TEST_CASE("StrReplaceFirst", "[str_utils]") {
     REQUIRE(zeta::StrReplaceFirst("hello world", "world", "there") == "hello there");
     REQUIRE(zeta::StrReplaceFirst("a,b,c", ",", "|") == "a|b,c");
     REQUIRE(zeta::StrReplaceFirst("abc", "xyz", "123") == "abc");
+}
+
+TEST_CASE("StrReplaceFirst: rejects length overflow", "[str_utils][capacity]") {
+    const std::string_view huge(
+        nullptr, std::numeric_limits<std::size_t>::max());
+    REQUIRE_THROWS_AS(zeta::StrReplaceFirst("a", "a", huge),
+                      std::length_error);
 }
 
 TEST_CASE("StrReplaceFirst: edge cases", "[str_utils][edge]") {

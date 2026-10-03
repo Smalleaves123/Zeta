@@ -2,10 +2,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <array>
+#include <limits>
 #include <list>
 #include <set>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <vector>
 
 // ═══════════════════════════════════════════════════════════════════
@@ -15,6 +17,13 @@
 TEST_CASE("StrJoin: empty range", "[str_join]") {
     std::vector<std::string> v;
     REQUIRE(zeta::StrJoin(v, ", ") == "");
+}
+
+TEST_CASE("StrJoin: rejects length overflow", "[str_join][capacity]") {
+    const std::string_view huge(
+        nullptr, std::numeric_limits<std::size_t>::max());
+    std::vector<std::string_view> values = {huge, huge};
+    REQUIRE_THROWS_AS(zeta::StrJoin(values, ","), std::length_error);
 }
 
 TEST_CASE("StrJoin: single element", "[str_join]") {
