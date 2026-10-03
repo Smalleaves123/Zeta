@@ -43,7 +43,7 @@ public:
 
         [[nodiscard]] bool is_leaf() const noexcept { return children.empty(); }
         [[nodiscard]] bool is_full() const noexcept { return values.size() >= kBtreeNodeMax; }
-        [[nodiscard]] key_type key(size_t i) const noexcept {
+        [[nodiscard]] const key_type& key(size_t i) const noexcept {
             return Params::get_key(values[i]);
         }
     };
@@ -187,7 +187,7 @@ public:
         key_compare cmp;
         while (node) {
             for (size_t i = 0; i < node->values.size(); ++i) {
-                auto nk = node->key(i);
+                const auto& nk = node->key(i);
                 if (!cmp(nk, k) && !cmp(k, nk)) return iterator(node, static_cast<int>(i), root_.get());
                 if (cmp(k, nk)) {
                     // Descend into left child.

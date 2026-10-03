@@ -28,6 +28,24 @@ struct ThrowingMoveAssignment {
     }
 };
 
+struct CountingKey {
+    static inline int copies = 0;
+
+    CountingKey() = default;
+    explicit CountingKey(int value) : value(value) {}
+    CountingKey(const CountingKey& other) : value(other.value) { ++copies; }
+    CountingKey(CountingKey&&) noexcept = default;
+    CountingKey& operator=(const CountingKey&) = default;
+    CountingKey& operator=(CountingKey&&) noexcept = default;
+
+    friend bool operator<(const CountingKey& left,
+                          const CountingKey& right) noexcept {
+        return left.value < right.value;
+    }
+
+    int value;
+};
+
 } // namespace
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -111,6 +129,19 @@ TEST_CASE("btree_map: contains", "[btree][map]") {
     m.insert({42, 0});
     REQUIRE(m.contains(42));
     REQUIRE(!m.contains(99));
+}
+
+TEST_CASE("btree_map: lookup does not copy stored keys", "[btree][map]") {
+    zeta::btree_map<CountingKey, int> m;
+    m.insert({CountingKey(7), 42});
+
+    CountingKey::copies = 0;
+    CountingKey query(7);
+    auto it = m.find(query);
+
+    REQUIRE(it != m.end());
+    REQUIRE(it->second == 42);
+    REQUIRE(CountingKey::copies == 0);
 }
 
 TEST_CASE("btree_map: erase", "[btree][map]") {

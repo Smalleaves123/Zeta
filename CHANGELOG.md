@@ -69,6 +69,9 @@ All notable changes to Zeta are documented here.
   arguments alias existing elements across a reallocation or shift.
 - Direct `InlinedVector::emplace()` calls now receive the same protection for
   single-element arguments that alias existing storage.
+- B-tree lookups now borrow stored keys instead of copying them through a
+  `noexcept` accessor, avoiding unnecessary allocations and termination on a
+  failed key copy.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.
