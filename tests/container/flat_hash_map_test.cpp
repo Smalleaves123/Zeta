@@ -71,6 +71,16 @@ TEST_CASE("flat_hash_map: default construction", "[map]") {
     REQUIRE(m.empty());
 }
 
+TEST_CASE("flat_hash_map: range insertion and load factor", "[map][range]") {
+    const std::vector<std::pair<const int, int>> values = {{1, 10}, {2, 20}};
+    zeta::flat_hash_map<int, int> m;
+    m.insert_range(values.begin(), values.end());
+
+    REQUIRE(m.size() == values.size());
+    REQUIRE(m.at(1) == 10);
+    REQUIRE(m.load_factor() <= m.max_load_factor());
+}
+
 TEST_CASE("flat_hash_map: heap slots honor over-aligned mapped values",
           "[map][alignment]") {
     zeta::flat_hash_map<int, OverAlignedValue> values;

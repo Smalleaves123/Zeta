@@ -319,6 +319,16 @@ TEST_CASE("flat_hash_set: heterogeneous lookup", "[set][hetero]") {
     REQUIRE(s.count("world"sv) == 0);
 }
 
+TEST_CASE("flat_hash_set: range insertion and load factor", "[set][range]") {
+    const std::vector<int> values = {1, 2, 3, 4, 5};
+    zeta::flat_hash_set<int> s;
+    s.insert_range(values.begin(), values.end());
+
+    REQUIRE(s.size() == values.size());
+    REQUIRE(s.load_factor() <= s.max_load_factor());
+    REQUIRE(s.max_load_factor() == 0.875F);
+}
+
 TEST_CASE("flat_hash_set: erase_if removes matching entries", "[set][erase_if]") {
     zeta::flat_hash_set<int> s = {1, 2, 3, 4, 5};
 
@@ -398,6 +408,20 @@ struct ThrowingMoveHash {
         return std::hash<int>{}(value);
     }
 };
+
+struct ThrowingEqual {
+    bool operator()(int, int) const {
+        throw std::runtime_error("equal");
+    }
+};
+
+TEST_CASE("flat_hash_set: lookup propagates equality exceptions",
+          "[set][exception]") {
+    zeta::flat_hash_set<int, std::hash<int>, ThrowingEqual> s;
+    s.insert(1);
+    REQUIRE_THROWS_AS(s.find(1), std::runtime_error);
+    REQUIRE(s.size() == 1);
+}
 
 TEST_CASE("flat_hash_set: collision-heavy keys", "[set][stress]") {
     zeta::flat_hash_set<CollisionKey, CollisionHash> s;

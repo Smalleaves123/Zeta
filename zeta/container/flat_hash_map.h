@@ -66,6 +66,8 @@ public:
     size_t capacity()  const noexcept { return table_.capacity(); }
     bool   empty()     const noexcept { return table_.empty(); }
     size_t max_size()  const noexcept { return table_.max_size(); }
+    float load_factor() const noexcept { return table_.load_factor(); }
+    float max_load_factor() const noexcept { return table_.max_load_factor(); }
 
     void reserve(size_t n) { table_.reserve(n); }
     void rehash(size_t n)  { table_.rehash(n); }
@@ -125,6 +127,11 @@ public:
     template <typename... Args>
     std::pair<iterator, bool> emplace(Args&&... args) {
         return table_.emplace(std::forward<Args>(args)...);
+    }
+
+    template <typename InputIt>
+    void insert_range(InputIt first, InputIt last) {
+        table_.insert_range(first, last);
     }
 
     template <typename... Args>

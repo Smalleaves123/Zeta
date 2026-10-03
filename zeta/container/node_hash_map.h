@@ -2,16 +2,17 @@
 #define ZETA_CONTAINER_NODE_HASH_MAP_H
 
 /// @file   container/node_hash_map.h
-/// @brief  Node-based hash map — pointer-stable iterators.
+/// @brief  Node-based hash map — pointer-stable values.
 ///
 /// Unlike `flat_hash_map`, elements are individually heap-allocated so
-/// references and iterators remain valid across rehash / insert.
+/// references and pointers remain valid across rehash / insert. Iterators
+/// still refer to the table's slot array and are invalidated by rehash.
 /// Performance is slightly lower due to the pointer indirection.
 ///
 /// Example:
 ///   zeta::node_hash_map<std::string, int> m;
 ///   m["hello"] = 42;
-///   auto it = m.find("hello");  // iterator stays valid after more inserts
+///   auto* value = &m.find("hello")->second;  // pointer survives rehash
 
 #include "zeta/container/internal/raw_hash_set.h"
 
@@ -92,6 +93,33 @@ public:
         friend bool operator!=(const const_iterator& a, const const_iterator& b) noexcept { return a.it_ != b.it_; }
     };
 
+    class node_type {
+        friend class node_hash_map;
+        std::unique_ptr<value_type> value_;
+
+        explicit node_type(std::unique_ptr<value_type> value) noexcept
+            : value_(std::move(value)) {}
+
+    public:
+        node_type() noexcept = default;
+        node_type(node_type&&) noexcept = default;
+        node_type& operator=(node_type&&) noexcept = default;
+        node_type(const node_type&) = delete;
+        node_type& operator=(const node_type&) = delete;
+
+        [[nodiscard]] bool empty() const noexcept { return !value_; }
+        explicit operator bool() const noexcept { return !empty(); }
+        [[nodiscard]] value_type& value() const noexcept { return *value_; }
+        [[nodiscard]] const K& key() const noexcept { return value_->first; }
+        [[nodiscard]] V& mapped() const noexcept { return value_->second; }
+    };
+
+    struct insert_return_type {
+        iterator position;
+        bool inserted;
+        node_type node;
+    };
+
     // ── Construction ────────────────────────────────────────────────
 
     node_hash_map() = default;
@@ -119,6 +147,10 @@ public:
     [[nodiscard]] bool   empty()     const noexcept { return table_.empty(); }
     [[nodiscard]] size_t capacity()  const noexcept { return table_.capacity(); }
     [[nodiscard]] size_t max_size()  const noexcept { return table_.max_size(); }
+    [[nodiscard]] float load_factor() const noexcept {
+        return table_.load_factor();
+    }
+    float max_load_factor() const noexcept { return table_.max_load_factor(); }
     void reserve(size_t n) { table_.reserve(n); }
     void rehash(size_t n) { table_.rehash(n); }
 
@@ -182,11 +214,45 @@ public:
         return insert_node(std::move(node));
     }
 
-    // ── Erase ───────────────────────────────────────────────────────
+    insert_return_type insert(node_type&& node) {
+        if (node.empty()) return {end(), false, {}};
+        auto existing = find(node.key());
+        if (existing != end()) return {existing, false, std::move(node)};
+        auto result = table_.insert(std::move(node.value_));
+        return {iterator(result.first), result.second, std::move(node)};
+    }
+
+    node_type extract(const_iterator position) {
+        if (position == end()) return {};
+        return node_type(table_.extract(position.it_));
+    }
 
     template <typename LK = K>
+    node_type extract(const LK& key) {
+        auto position = find(key);
+        return position == end() ? node_type{} : extract(const_iterator(position));
+    }
+
+    template <typename InputIt>
+    void insert_range(InputIt first, InputIt last) {
+        for (; first != last; ++first) insert(*first);
+    }
+
+    // ── Erase ───────────────────────────────────────────────────────
+
+    template <typename LK = K,
+              typename = std::enable_if_t<
+                  !std::is_convertible_v<const LK&, const_iterator>>>
     size_t erase(const LK& key) {
         return table_.erase(key);
+    }
+
+    iterator erase(const_iterator position) {
+        return iterator(table_.erase(position.it_));
+    }
+
+    iterator erase(const_iterator first, const_iterator last) {
+        return iterator(table_.erase(first.it_, last.it_));
     }
 
     void clear() { table_.clear(); }
@@ -228,6 +294,20 @@ private:
         return {iterator(result.first), result.second};
     }
 };
+
+template <typename K, typename V, typename Hash, typename KeyEq, typename Pred>
+size_t erase_if(node_hash_map<K, V, Hash, KeyEq>& map, Pred pred) {
+    size_t removed = 0;
+    for (auto it = map.begin(); it != map.end();) {
+        if (pred(*it)) {
+            it = map.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    return removed;
+}
 
 } // namespace zeta
 

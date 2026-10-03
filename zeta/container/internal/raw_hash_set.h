@@ -5,6 +5,7 @@
 /// @brief  Swiss Table: open-addressing hash table with SIMD probing.
 ///
 /// Production-quality implementation supporting:
+///   - F14-style fingerprint control bytes with triangular group probing
 ///   - NEON (ARM64) / SSE2 (x86-64) / scalar fallback
 ///   - Heterogeneous lookup (transparent hash / equal)
 ///   - Proper const-correctness with distinct const_iterator
@@ -23,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -245,6 +247,23 @@ public:
     using pointer        = stored_value_type*;
     using const_pointer  = const stored_value_type*;
 
+private:
+    template <typename LookupKey>
+    static constexpr bool is_lookup_key_v =
+        std::same_as<std::remove_cvref_t<LookupKey>, key_type> ||
+        requires(const Hash& hash, const KeyEq& eq,
+                 const LookupKey& lookup, const key_type& stored) {
+            { hash(lookup) } -> std::convertible_to<size_t>;
+            { eq(lookup, stored) } -> std::convertible_to<bool>;
+        } ||
+        requires(const Hash& hash, const KeyEq& eq,
+                 const LookupKey& lookup, const key_type& stored) {
+            { hash(lookup) } -> std::convertible_to<size_t>;
+            { eq(stored, lookup) } -> std::convertible_to<bool>;
+        };
+
+public:
+
     // ── Construction / destruction ────────────────────────────────
     raw_hash_set() noexcept { reset_layout(); }
 
@@ -311,6 +330,13 @@ public:
         const size_t max_capacity = max_capacity_value();
         return max_capacity - max_capacity / 8;
     }
+    float load_factor() const noexcept {
+        return capacity_ == 0
+                   ? 0.0F
+                   : static_cast<float>(size_) /
+                         static_cast<float>(capacity_);
+    }
+    float max_load_factor() const noexcept { return 0.875F; }
 
     // ── Public rehash / reserve ───────────────────────────────────
     void reserve(size_t n) {
@@ -323,32 +349,36 @@ public:
 
     // ── Lookup (heterogeneous when Hash/KeyEq are transparent) ────
     template <typename K = key_type>
+        requires is_lookup_key_v<K>
     iterator find(const K& key) {
         size_t idx = find_impl(key, hash_(key));
         return iterator_at(idx);
     }
     template <typename K = key_type>
+        requires is_lookup_key_v<K>
     const_iterator find(const K& key) const {
         size_t idx = find_impl(key, hash_(key));
         return const_iterator_at(idx);
     }
 
     template <typename K = key_type>
+        requires is_lookup_key_v<K>
     bool contains(const K& key) const {
         return find_impl(key, hash_(key)) != capacity_;
     }
 
     template <typename K = key_type>
+        requires is_lookup_key_v<K>
     size_t count(const K& key) const {
         return contains(key) ? 1 : 0;
     }
 
     // ── Insert ────────────────────────────────────────────────────
     std::pair<iterator, bool> insert(const stored_value_type& v) {
-        return emplace(v);
+        return insert_stored(v);
     }
     std::pair<iterator, bool> insert(stored_value_type&& v) {
-        return emplace(std::move(v));
+        return insert_stored(std::move(v));
     }
 
     /// try_emplace: only construct value if key not present.
@@ -419,6 +449,26 @@ public:
         return iterator_at(idx + 1); // next valid
     }
 
+    stored_value_type extract(const_iterator pos) {
+        assert(pos != end());
+        const size_t idx = static_cast<size_t>(pos.slot_ - slots_);
+        auto* slot = const_cast<stored_value_type*>(pos.slot_);
+        stored_value_type value(std::move(*slot));
+        slot->~stored_value_type();
+        set_ctrl(idx, kDeleted);
+        --size_;
+        ++deleted_;
+        return std::move(value);
+    }
+
+    template <typename K = key_type>
+        requires is_lookup_key_v<K>
+    std::optional<stored_value_type> extract(const K& key) {
+        size_t idx = find_impl(key, hash_(key));
+        if (idx == capacity_) return std::nullopt;
+        return extract(const_iterator_at(idx));
+    }
+
     iterator erase(const_iterator first, const_iterator last) {
         while (first != last) {
             first = erase(first);
@@ -429,6 +479,7 @@ public:
     // SFINAE guard: K must not be iterator or const_iterator
     template <typename K = key_type,
               typename = std::enable_if_t<
+                  is_lookup_key_v<K> &&
                   !std::is_convertible_v<const K&, const_iterator>>>
     size_t erase(const K& key) {
         size_t idx = find_impl(key, hash_(key));
@@ -438,6 +489,11 @@ public:
         --size_;
         ++deleted_;
         return 1;
+    }
+
+    template <typename InputIt>
+    void insert_range(InputIt first, InputIt last) {
+        for (; first != last; ++first) insert(*first);
     }
 
     void clear() {
@@ -717,11 +773,13 @@ private:
 
     // ── Probe: find matching key or return capacity_ ──────────────
     template <typename K>
-    size_t find_impl(const K& key, size_t hash_val) const noexcept {
+    size_t find_impl(const K& key, size_t hash_val) const {
         if (capacity_ == 0) return capacity_;
         assert(capacity_ > 0 && zeta::has_single_bit(capacity_)); // power of 2
         uint8_t h2 = H2(hash_val);
         size_t pos = hash_val & (capacity_ - 1);
+        const size_t group_count =
+            (capacity_ + kGroupWidth - 1) / kGroupWidth;
         size_t groups_probed = 0;
 
         for (;;) {
@@ -732,18 +790,29 @@ private:
                 size_t off = LowestBitSet(mask);
                 size_t idx = (pos + off) & (capacity_ - 1);
                 if (ctrl_[idx] == kEmpty) return capacity_;
-                if (eq_(key, Policy::get_key(slots_[idx]))) return idx;
+                if (keys_equal(key, Policy::get_key(slots_[idx]))) return idx;
                 mask &= (mask - 1);
             }
 
             if (MatchEmpty(group) != 0) return capacity_;
-            if (++groups_probed >= capacity_ / kGroupWidth) {
+            if (++groups_probed >= group_count) {
                 // A table can temporarily contain only live or deleted
                 // slots after a full erase cycle. Bound the probe so lookup
                 // still terminates; the next insertion will rebuild it.
                 return capacity_;
             }
-            pos = (pos + kGroupWidth) & (capacity_ - 1);
+            // Triangular group offsets spread colliding keys across probe
+            // groups while retaining SIMD-friendly, fixed-width loads.
+            pos = (pos + groups_probed * kGroupWidth) & (capacity_ - 1);
+        }
+    }
+
+    template <typename K>
+    bool keys_equal(const K& lookup, const key_type& stored) const {
+        if constexpr (requires { eq_(lookup, stored); }) {
+            return eq_(lookup, stored);
+        } else {
+            return eq_(stored, lookup);
         }
     }
 
@@ -751,6 +820,7 @@ private:
     size_t prepare_insert(size_t hash_val) noexcept {
         assert(capacity_ > 0 && zeta::has_single_bit(capacity_));
         size_t pos = hash_val & (capacity_ - 1);
+        size_t groups_probed = 0;
         size_t first_deleted = capacity_;
 
         for (;;) {
@@ -765,7 +835,8 @@ private:
                 if (first_deleted == capacity_) first_deleted = idx;
                 mask &= (mask - 1);
             }
-            pos = (pos + kGroupWidth) & (capacity_ - 1);
+            ++groups_probed;
+            pos = (pos + groups_probed * kGroupWidth) & (capacity_ - 1);
         }
     }
 
@@ -786,18 +857,58 @@ private:
     std::pair<iterator, bool> emplace_new(const key_type& /*key*/,
                                           size_t hash_val,
                                           Args&&... args) {
-        const size_t load_limit = capacity_ - capacity_ / 8;
-        if (capacity_ == 0 || size_ >= load_limit) {
-            rehash_impl(checked_next_capacity(capacity_));
-        } else if (size_ + deleted_ >= load_limit) {
-            rehash_impl(capacity_);
-        }
+        ensure_capacity_for_insert();
         size_t pos = prepare_insert(hash_val);
         if (ctrl_[pos] == kDeleted) --deleted_;
         ::new (slots_ + pos) stored_value_type(std::forward<Args>(args)...);
         set_ctrl(pos, static_cast<int8_t>(H2(hash_val)));
         ++size_;
         return {iterator_at(pos), true};
+    }
+
+    std::pair<iterator, bool> insert_stored(stored_value_type&& value) {
+        return insert_stored(value);
+    }
+
+    std::pair<iterator, bool> insert_stored(stored_value_type& value) {
+        const key_type& key = Policy::get_key(value);
+        size_t hash_val = hash_(key);
+        size_t idx = find_impl(key, hash_val);
+        if (idx != capacity_) return {iterator_at(idx), false};
+
+        // Grow before moving from the caller's value so a failed allocation
+        // or throwing rehash leaves an rvalue insert argument intact.
+        ensure_capacity_for_insert();
+        size_t pos = prepare_insert(hash_val);
+        if (ctrl_[pos] == kDeleted) --deleted_;
+        ::new (slots_ + pos) stored_value_type(std::move(value));
+        set_ctrl(pos, static_cast<int8_t>(H2(hash_val)));
+        ++size_;
+        return {iterator_at(pos), true};
+    }
+
+    std::pair<iterator, bool> insert_stored(const stored_value_type& value) {
+        const key_type& key = Policy::get_key(value);
+        size_t hash_val = hash_(key);
+        size_t idx = find_impl(key, hash_val);
+        if (idx != capacity_) return {iterator_at(idx), false};
+
+        ensure_capacity_for_insert();
+        size_t pos = prepare_insert(hash_val);
+        if (ctrl_[pos] == kDeleted) --deleted_;
+        ::new (slots_ + pos) stored_value_type(value);
+        set_ctrl(pos, static_cast<int8_t>(H2(hash_val)));
+        ++size_;
+        return {iterator_at(pos), true};
+    }
+
+    void ensure_capacity_for_insert() {
+        const size_t load_limit = capacity_ - capacity_ / 8;
+        if (capacity_ == 0 || size_ >= load_limit) {
+            rehash_impl(checked_next_capacity(capacity_));
+        } else if (deleted_ >= load_limit - size_) {
+            rehash_impl(capacity_);
+        }
     }
 };
 

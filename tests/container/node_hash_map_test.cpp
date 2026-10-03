@@ -92,6 +92,49 @@ TEST_CASE("node_hash_map: try_emplace", "[node_hash][map]") {
     REQUIRE(it2->second == "hello");  // unchanged
 }
 
+TEST_CASE("node_hash_map: extract and reinsert node", "[node_hash][map]") {
+    zeta::node_hash_map<int, std::string> source;
+    source.insert({7, "seven"});
+    auto node = source.extract(7);
+
+    REQUIRE(node);
+    REQUIRE(node.key() == 7);
+    REQUIRE(node.mapped() == "seven");
+    REQUIRE(source.empty());
+
+    zeta::node_hash_map<int, std::string> target;
+    auto result = target.insert(std::move(node));
+    REQUIRE(result.inserted);
+    REQUIRE(result.node.empty());
+    REQUIRE(target.at(7) == "seven");
+}
+
+TEST_CASE("node_hash_map: duplicate node insert returns node",
+          "[node_hash][map]") {
+    zeta::node_hash_map<int, int> source{{1, 10}};
+    zeta::node_hash_map<int, int> target{{1, 20}};
+    auto node = source.extract(1);
+    auto result = target.insert(std::move(node));
+
+    REQUIRE_FALSE(result.inserted);
+    REQUIRE(result.node);
+    REQUIRE(result.node.key() == 1);
+    REQUIRE(target.at(1) == 20);
+}
+
+TEST_CASE("node_hash_map: range insertion and erase_if", "[node_hash][map]") {
+    const std::vector<std::pair<const int, int>> values = {{1, 10}, {2, 20}, {3, 30}};
+    zeta::node_hash_map<int, int> m;
+    m.insert_range(values.begin(), values.end());
+    REQUIRE(m.size() == 3);
+
+    REQUIRE(zeta::erase_if(m, [](const auto& entry) {
+        return entry.first % 2 == 1;
+    }) == 2);
+    REQUIRE(m.size() == 1);
+    REQUIRE(m.contains(2));
+}
+
 TEST_CASE("node_hash_map: const lookup and iteration", "[node_hash][map][const]") {
     const zeta::node_hash_map<int, std::string> m = {{1, "one"}, {2, "two"}};
     REQUIRE(m.contains(1));
@@ -136,6 +179,30 @@ TEST_CASE("node_hash_set: basic operations", "[node_hash][set]") {
     REQUIRE(!s.contains(99));
     REQUIRE(s.erase(42) == 1);
     REQUIRE(s.empty());
+}
+
+TEST_CASE("node_hash_set: extract and reinsert node", "[node_hash][set]") {
+    zeta::node_hash_set<int> source = {7};
+    auto node = source.extract(7);
+    REQUIRE(node);
+    REQUIRE(node.value() == 7);
+    REQUIRE(source.empty());
+
+    zeta::node_hash_set<int> target;
+    auto result = target.insert(std::move(node));
+    REQUIRE(result.inserted);
+    REQUIRE(result.node.empty());
+    REQUIRE(target.contains(7));
+}
+
+TEST_CASE("node_hash_set: range insertion and erase_if", "[node_hash][set]") {
+    const std::vector<int> values = {1, 2, 3, 4};
+    zeta::node_hash_set<int> s;
+    s.insert_range(values.begin(), values.end());
+    REQUIRE(zeta::erase_if(s, [](int value) { return value % 2 == 0; }) == 2);
+    REQUIRE(s.size() == 2);
+    REQUIRE(s.contains(1));
+    REQUIRE(s.contains(3));
 }
 
 TEST_CASE("node_hash_set: large insert", "[node_hash][set]") {

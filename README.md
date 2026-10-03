@@ -633,6 +633,18 @@ hm["hello"] = 42;
 auto it = hm.find("hello"sv);  // no std::string constructed!
 ```
 
+The flat tables use 7-bit fingerprint control bytes, SIMD group matching, and
+triangular group probing. The maximum load factor is `0.875`; `load_factor()`
+reports the current ratio. Insertion can invalidate all iterators when it
+ grows or rebuilds the table, while an insertion that does not rehash keeps
+ them valid. Erasing invalidates the erased iterator. `rehash()` and `reserve()`
+invalidate all flat-table iterators. Rehashing provides the strong guarantee
+for copyable values and the basic guarantee for move-only values.
+
+For bulk loading, use `insert_range(first, last)`. Node tables additionally
+support `extract()` and node-handle `insert()`, so a value can move between
+tables without reconstructing its heap allocation.
+
 ---
 
 ### 10. `zeta/container/fixed_array.h` — `FixedArray<T, N>`
@@ -693,6 +705,9 @@ parsing flattened message text.
 | `clear()` | Remove all elements |
 | `swap(other)` | O(1) pointer swap |
 | `reserve(n)` / `rehash(n)` | Pre-allocate buckets |
+| `load_factor()` / `max_load_factor()` | Inspect the 7/8 load policy |
+| `insert_range(first, last)` | Bulk insertion from an iterator range |
+| `extract()` / node `insert()` | Transfer node-table values without reconstruction |
 | `==` / `!=` | Value equality comparison |
 
 ---
