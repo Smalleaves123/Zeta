@@ -40,6 +40,11 @@ public:
         if (capacity_ == 0) {
             throw std::invalid_argument("lock-free queue capacity is too large");
         }
+        if (capacity_ > std::numeric_limits<std::size_t>::max() /
+                            sizeof(Cell)) {
+            throw std::invalid_argument(
+                "lock-free queue storage is too large");
+        }
         mask_ = capacity_ - 1;
         cells_ = std::make_unique<Cell[]>(capacity_);
         for (std::size_t index = 0; index < capacity_; ++index) {

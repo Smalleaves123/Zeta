@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 
@@ -16,6 +18,10 @@ struct ThrowingCopyValue {
     ThrowingCopyValue& operator=(const ThrowingCopyValue&) = delete;
     ThrowingCopyValue(ThrowingCopyValue&&) noexcept = default;
     ThrowingCopyValue& operator=(ThrowingCopyValue&&) noexcept = default;
+};
+
+struct LargeValue {
+    alignas(64) std::byte bytes[64]{};
 };
 
 } // namespace
@@ -42,6 +48,14 @@ TEST_CASE("LockFreeQueue: provides bounded non-blocking operations",
     REQUIRE(queue.TryPush(5));
     REQUIRE(queue.TryPush(6));
     REQUIRE_FALSE(queue.TryPush(7));
+}
+
+TEST_CASE("LockFreeQueue: rejects overflowing cell storage",
+          "[sync][lock_free_queue][capacity]") {
+    REQUIRE_THROWS_AS(
+        (zeta::LockFreeQueue<LargeValue>(
+            std::numeric_limits<std::size_t>::max() >> 1)),
+        std::invalid_argument);
 }
 
 TEST_CASE("LockFreeQueue: transfers values between producer and consumer",
