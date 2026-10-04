@@ -114,17 +114,32 @@ public:
     node_hash_set() = default;
     ~node_hash_set() = default;
 
+    explicit node_hash_set(size_type bucket_count,
+                           const Hash& hash = Hash(),
+                           const KeyEq& eq = KeyEq())
+        : table_(bucket_count, hash, eq) {}
+    explicit node_hash_set(const Hash& hash, const KeyEq& eq = KeyEq())
+        : table_(0, hash, eq) {}
+
     node_hash_set(std::initializer_list<value_type> ilist) {
         for (const auto& v : ilist) insert(v);
     }
 
     node_hash_set(const node_hash_set& other)
-        requires std::copy_constructible<value_type> {
+        requires std::copy_constructible<value_type> &&
+                 std::copy_constructible<Hash> &&
+                 std::copy_constructible<KeyEq>
+        : table_(0, other.table_.hash_function(), other.table_.key_eq()) {
         for (auto& v : other) insert(v);
     }
     node_hash_set& operator=(const node_hash_set& other)
-        requires std::copy_constructible<value_type> {
-        if (this != &other) { clear(); for (auto& v : other) insert(v); }
+        requires std::copy_constructible<value_type> &&
+                 std::copy_constructible<Hash> &&
+                 std::copy_constructible<KeyEq> {
+        if (this != &other) {
+            node_hash_set copy(other);
+            swap(copy);
+        }
         return *this;
     }
     node_hash_set(node_hash_set&&) = default;
@@ -140,6 +155,10 @@ public:
         return table_.load_factor();
     }
     float max_load_factor() const noexcept { return table_.max_load_factor(); }
+    const hasher& hash_function() const noexcept {
+        return table_.hash_function();
+    }
+    const key_equal& key_eq() const noexcept { return table_.key_eq(); }
     void reserve(size_t n) { table_.reserve(n); }
     void rehash(size_t n) { table_.rehash(n); }
 

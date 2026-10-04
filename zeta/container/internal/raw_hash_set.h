@@ -337,6 +337,8 @@ public:
                          static_cast<float>(capacity_);
     }
     float max_load_factor() const noexcept { return 0.875F; }
+    const Hash& hash_function() const noexcept { return hash_; }
+    const KeyEq& key_eq() const noexcept { return eq_; }
 
     // ── Public rehash / reserve ───────────────────────────────────
     void reserve(size_t n) {

@@ -48,6 +48,13 @@ public:
     flat_hash_set() = default;
     ~flat_hash_set() = default;
 
+    explicit flat_hash_set(size_type bucket_count,
+                           const Hash& hash = Hash(),
+                           const KeyEq& eq = KeyEq())
+        : table_(bucket_count, hash, eq) {}
+    explicit flat_hash_set(const Hash& hash, const KeyEq& eq = KeyEq())
+        : table_(0, hash, eq) {}
+
     flat_hash_set(std::initializer_list<value_type> ilist) {
         for (const auto& v : ilist) insert(v);
     }
@@ -64,6 +71,10 @@ public:
     size_t max_size()  const noexcept { return table_.max_size(); }
     float load_factor() const noexcept { return table_.load_factor(); }
     float max_load_factor() const noexcept { return table_.max_load_factor(); }
+    const hasher& hash_function() const noexcept {
+        return table_.hash_function();
+    }
+    const key_equal& key_eq() const noexcept { return table_.key_eq(); }
 
     void reserve(size_t n) { table_.reserve(n); }
     void rehash(size_t n)  { table_.rehash(n); }

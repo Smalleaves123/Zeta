@@ -7,6 +7,14 @@
 #include <stdexcept>
 #include <vector>
 
+struct SeededHash {
+    std::size_t seed = 0;
+
+    std::size_t operator()(int value) const noexcept {
+        return std::hash<int>{}(value) ^ seed;
+    }
+};
+
 // ═══════════════════════════════════════════════════════════════════════
 // node_hash_map
 // ═══════════════════════════════════════════════════════════════════════
@@ -197,6 +205,21 @@ TEST_CASE("node_hash_map: swap and equality", "[node_hash][map]") {
     REQUIRE(c == c);
 }
 
+TEST_CASE("node_hash_map: copy preserves hash policy", "[node_hash][map]") {
+    using Map = zeta::node_hash_map<int, int, SeededHash>;
+    Map source(0, SeededHash{0x1234});
+    source.insert({1, 10});
+
+    Map copied(source);
+    REQUIRE(copied.hash_function().seed == 0x1234);
+    REQUIRE(copied.contains(1));
+
+    Map assigned(0, SeededHash{0x9999});
+    assigned = source;
+    REQUIRE(assigned.hash_function().seed == 0x1234);
+    REQUIRE(assigned.contains(1));
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // node_hash_set
 // ═══════════════════════════════════════════════════════════════════════
@@ -301,4 +324,19 @@ TEST_CASE("node_hash_set: swap and equality", "[node_hash][set]") {
 
     zeta::node_hash_set<int> c = {1, 2};
     REQUIRE(c == c);
+}
+
+TEST_CASE("node_hash_set: copy preserves hash policy", "[node_hash][set]") {
+    using Set = zeta::node_hash_set<int, SeededHash>;
+    Set source(0, SeededHash{0x5678});
+    source.insert(1);
+
+    Set copied(source);
+    REQUIRE(copied.hash_function().seed == 0x5678);
+    REQUIRE(copied.contains(1));
+
+    Set assigned(0, SeededHash{0x9999});
+    assigned = source;
+    REQUIRE(assigned.hash_function().seed == 0x5678);
+    REQUIRE(assigned.contains(1));
 }

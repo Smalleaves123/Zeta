@@ -83,6 +83,8 @@ All notable changes to Zeta are documented here.
   constraints and triangular fingerprint probing.
 - Node hash tables now provide `count()`, map rvalue `operator[]`, and
   exception-aware `merge()` for transferring non-duplicate nodes.
+- All hash-table wrappers now preserve and expose configured hash/equality
+  objects, with constructors for custom stateful policies.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

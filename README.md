@@ -706,6 +706,7 @@ parsing flattened message text.
 | `swap(other)` | O(1) pointer swap |
 | `reserve(n)` / `rehash(n)` | Pre-allocate buckets |
 | `load_factor()` / `max_load_factor()` | Inspect the 7/8 load policy |
+| `hash_function()` / `key_eq()` | Inspect the configured hash and equality objects |
 | `insert_range(first, last)` | Bulk insertion from an iterator range |
 | `extract()` / node `insert()` | Transfer node-table values without reconstruction |
 | `merge(source)` | Transfer non-duplicate nodes between node tables |
