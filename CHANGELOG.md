@@ -81,6 +81,8 @@ All notable changes to Zeta are documented here.
 - Hash containers now expose load-factor metrics, bulk range insertion, and
   node-table extraction/insertion with transparent heterogeneous lookup
   constraints and triangular fingerprint probing.
+- Node hash tables now provide `count()`, map rvalue `operator[]`, and
+  exception-aware `merge()` for transferring non-duplicate nodes.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

@@ -43,6 +43,9 @@ TEST_CASE("node_hash_map: operator[]", "[node_hash][map]") {
     REQUIRE(m[1] == "one");
     m[1] = "ONE";
     REQUIRE(m[1] == "ONE");
+    int key = 2;
+    m[std::move(key)] = "two";
+    REQUIRE(m.at(2) == "two");
 }
 
 TEST_CASE("node_hash_map: contains", "[node_hash][map]") {
@@ -50,6 +53,8 @@ TEST_CASE("node_hash_map: contains", "[node_hash][map]") {
     m.insert({42, 0});
     REQUIRE(m.contains(42));
     REQUIRE(!m.contains(99));
+    REQUIRE(m.count(42) == 1);
+    REQUIRE(m.count(99) == 0);
 }
 
 TEST_CASE("node_hash_map: erase", "[node_hash][map]") {
@@ -135,6 +140,32 @@ TEST_CASE("node_hash_map: range insertion and erase_if", "[node_hash][map]") {
     REQUIRE(m.contains(2));
 }
 
+TEST_CASE("node_hash_map: merge transfers nodes and keeps duplicates",
+          "[node_hash][map][merge]") {
+    zeta::node_hash_map<int, std::string> source = {
+        {1, "one"}, {2, "two"}, {3, "three"}};
+    zeta::node_hash_map<int, std::string> target = {{2, "existing"}};
+    const auto* moved_value = &source.find(1)->second;
+
+    target.merge(source);
+
+    REQUIRE(target.size() == 3);
+    REQUIRE(target.at(1) == "one");
+    REQUIRE(target.at(2) == "existing");
+    REQUIRE(target.at(3) == "three");
+    REQUIRE(source.size() == 1);
+    REQUIRE(source.contains(2));
+    REQUIRE(&target.find(1)->second == moved_value);
+}
+
+TEST_CASE("node_hash_map: self merge is a no-op", "[node_hash][map][merge]") {
+    zeta::node_hash_map<int, int> m = {{1, 10}, {2, 20}};
+    m.merge(m);
+    REQUIRE(m.size() == 2);
+    REQUIRE(m.at(1) == 10);
+    REQUIRE(m.at(2) == 20);
+}
+
 TEST_CASE("node_hash_map: const lookup and iteration", "[node_hash][map][const]") {
     const zeta::node_hash_map<int, std::string> m = {{1, "one"}, {2, "two"}};
     REQUIRE(m.contains(1));
@@ -177,6 +208,8 @@ TEST_CASE("node_hash_set: basic operations", "[node_hash][set]") {
     REQUIRE(*it == 42);
     REQUIRE(s.contains(42));
     REQUIRE(!s.contains(99));
+    REQUIRE(s.count(42) == 1);
+    REQUIRE(s.count(99) == 0);
     REQUIRE(s.erase(42) == 1);
     REQUIRE(s.empty());
 }
@@ -203,6 +236,31 @@ TEST_CASE("node_hash_set: range insertion and erase_if", "[node_hash][set]") {
     REQUIRE(s.size() == 2);
     REQUIRE(s.contains(1));
     REQUIRE(s.contains(3));
+}
+
+TEST_CASE("node_hash_set: merge transfers nodes and keeps duplicates",
+          "[node_hash][set][merge]") {
+    zeta::node_hash_set<int> source = {1, 2, 3};
+    zeta::node_hash_set<int> target = {2};
+    const auto* moved_value = &*source.find(1);
+
+    target.merge(source);
+
+    REQUIRE(target.size() == 3);
+    REQUIRE(target.contains(1));
+    REQUIRE(target.contains(2));
+    REQUIRE(target.contains(3));
+    REQUIRE(source.size() == 1);
+    REQUIRE(source.contains(2));
+    REQUIRE(&*target.find(1) == moved_value);
+}
+
+TEST_CASE("node_hash_set: self merge is a no-op", "[node_hash][set][merge]") {
+    zeta::node_hash_set<int> s = {1, 2};
+    s.merge(s);
+    REQUIRE(s.size() == 2);
+    REQUIRE(s.contains(1));
+    REQUIRE(s.contains(2));
 }
 
 TEST_CASE("node_hash_set: large insert", "[node_hash][set]") {

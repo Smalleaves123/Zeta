@@ -158,6 +158,11 @@ public:
         return table_.contains(key);
     }
 
+    template <typename LK = K>
+    [[nodiscard]] size_t count(const LK& key) const {
+        return table_.count(key);
+    }
+
     // ── Insert ──────────────────────────────────────────────────────
 
     std::pair<iterator, bool> insert(const K& v) {
@@ -191,6 +196,27 @@ public:
     template <typename InputIt>
     void insert_range(InputIt first, InputIt last) {
         for (; first != last; ++first) insert(*first);
+    }
+
+    /// Transfers non-duplicate nodes from source without reconstructing them.
+    /// Nodes whose keys already exist remain in source.
+    void merge(node_hash_set& source) {
+        if (this == &source) return;
+        for (auto it = source.begin(); it != source.end();) {
+            auto current = it++;
+            if (find(*current) != end()) continue;
+
+            auto node = source.extract(const_iterator(current));
+            try {
+                auto result = insert(std::move(node));
+                if (!result.inserted && result.node) {
+                    source.insert(std::move(result.node));
+                }
+            } catch (...) {
+                if (node) source.insert(std::move(node));
+                throw;
+            }
+        }
     }
 
     // ── Erase ───────────────────────────────────────────────────────

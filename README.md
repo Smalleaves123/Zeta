@@ -708,6 +708,7 @@ parsing flattened message text.
 | `load_factor()` / `max_load_factor()` | Inspect the 7/8 load policy |
 | `insert_range(first, last)` | Bulk insertion from an iterator range |
 | `extract()` / node `insert()` | Transfer node-table values without reconstruction |
+| `merge(source)` | Transfer non-duplicate nodes between node tables |
 | `==` / `!=` | Value equality comparison |
 
 ---

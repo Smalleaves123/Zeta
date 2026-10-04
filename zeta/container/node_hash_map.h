@@ -170,6 +170,11 @@ public:
     }
 
     template <typename LK = K>
+    [[nodiscard]] size_t count(const LK& key) const {
+        return table_.count(key);
+    }
+
+    template <typename LK = K>
     [[nodiscard]] V& at(const LK& key) {
         auto it = find(key);
         if (it == end()) throw std::out_of_range("node_hash_map::at");
@@ -186,6 +191,16 @@ public:
         auto it = find(key);
         if (it == end()) {
             auto node = std::make_unique<Node>(key, V{});
+            auto [tbl_it, ok] = insert_node(std::move(node));
+            return tbl_it->second;
+        }
+        return it->second;
+    }
+
+    V& operator[](K&& key) {
+        auto it = find(key);
+        if (it == end()) {
+            auto node = std::make_unique<Node>(std::move(key), V{});
             auto [tbl_it, ok] = insert_node(std::move(node));
             return tbl_it->second;
         }
@@ -236,6 +251,27 @@ public:
     template <typename InputIt>
     void insert_range(InputIt first, InputIt last) {
         for (; first != last; ++first) insert(*first);
+    }
+
+    /// Transfers non-duplicate nodes from source without reconstructing them.
+    /// Nodes whose keys already exist remain in source.
+    void merge(node_hash_map& source) {
+        if (this == &source) return;
+        for (auto it = source.begin(); it != source.end();) {
+            auto current = it++;
+            if (find(current->first) != end()) continue;
+
+            auto node = source.extract(const_iterator(current));
+            try {
+                auto result = insert(std::move(node));
+                if (!result.inserted && result.node) {
+                    source.insert(std::move(result.node));
+                }
+            } catch (...) {
+                if (node) source.insert(std::move(node));
+                throw;
+            }
+        }
     }
 
     // ── Erase ───────────────────────────────────────────────────────
