@@ -94,6 +94,8 @@ All notable changes to Zeta are documented here.
   single-probe recovery, and request-aware permit acquisition.
 - Added request-aware `Bulkhead` isolation with bounded concurrency and
   cancellation/deadline-aware waiting.
+- Added `RequestCall` to compose bulkhead admission, circuit-breaker
+  permits, request-aware retry, and final outcome recording.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

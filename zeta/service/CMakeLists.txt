@@ -8,6 +8,7 @@ zeta_module(service
     retry.h
     circuit_breaker.h
     bulkhead.h
+    request_call.h
     propagation.h
     request_context.h
     trace_context.h

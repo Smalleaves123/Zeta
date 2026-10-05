@@ -1,6 +1,7 @@
 #include "zeta/service/context_executor.h"
 #include "zeta/service/circuit_breaker.h"
 #include "zeta/service/bulkhead.h"
+#include "zeta/service/request_call.h"
 #include "zeta/service/request_task_group.h"
 #include "zeta/service/retry.h"
 #include "zeta/service/propagation.h"
@@ -591,4 +592,59 @@ TEST_CASE("Bulkhead: deadline rejects a queued acquisition",
     auto result = pending.get();
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.status().code() == zeta::StatusCode::kDeadlineExceeded);
+}
+
+TEST_CASE("RequestCall: composes isolation, breaker, and retry",
+          "[service][request_call]") {
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 2,
+        .open_duration = zeta::Duration::Seconds(10),
+        .half_open_success_threshold = 1,
+    });
+    zeta::Bulkhead bulkhead(1);
+    zeta::RequestCall call(
+        zeta::RequestContext(),
+        zeta::RetryPolicy(
+            zeta::ExponentialBackoff(zeta::Duration(), zeta::Duration()), 3),
+        &breaker, &bulkhead);
+    int attempts = 0;
+
+    const auto result = call.Run([&](const zeta::RequestContext&) {
+        ++attempts;
+        if (attempts == 1) return zeta::UnavailableError("temporary");
+        return zeta::OkStatus();
+    });
+
+    REQUIRE(result.ok());
+    REQUIRE(attempts == 2);
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kClosed);
+    REQUIRE(bulkhead.in_flight() == 0);
+    REQUIRE(bulkhead.available() == 1);
+}
+
+TEST_CASE("RequestCall: open breaker rejects before operation",
+          "[service][request_call][circuit_breaker]") {
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 1,
+        .open_duration = zeta::Duration::Seconds(10),
+        .half_open_success_threshold = 1,
+    });
+    auto failed = breaker.TryAcquire();
+    REQUIRE(failed.has_value());
+    failed->Failure();
+
+    zeta::RequestCall call(
+        zeta::RequestContext(),
+        zeta::RetryPolicy(
+            zeta::ExponentialBackoff(zeta::Duration(), zeta::Duration()), 3),
+        &breaker);
+    int attempts = 0;
+    const auto result = call.Run([&](const zeta::RequestContext&) {
+        ++attempts;
+        return zeta::OkStatus();
+    });
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.code() == zeta::StatusCode::kUnavailable);
+    REQUIRE(attempts == 0);
 }

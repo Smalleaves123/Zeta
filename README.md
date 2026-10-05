@@ -956,6 +956,17 @@ if (!slot.ok()) return slot.status();
 return CallBackend(context);  // slot releases at scope exit
 ```
 
+`RequestCall` composes all four policies at one backend boundary: it acquires
+the bulkhead first, then the breaker, runs the request-aware retry loop, and
+records the final outcome on the breaker.
+
+```cpp
+zeta::RequestCall call(context, policy, &breaker, &backend_slots);
+auto result = call.Run([](const zeta::RequestContext& ctx) {
+    return CallBackend(ctx);
+});
+```
+
 ---
 
 ## Design Principles
