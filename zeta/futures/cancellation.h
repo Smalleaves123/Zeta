@@ -5,7 +5,9 @@
 /// @brief  Cooperative cancellation source and observation token.
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <condition_variable>
 #include <functional>
 #include <iterator>
 #include <list>
@@ -31,6 +33,7 @@ struct CancellationCallback {
 
 struct CancellationState {
     std::mutex mutex;
+    std::condition_variable condition;
     bool requested = false;
     CancellationCallbackList callbacks;
 };
@@ -108,10 +111,34 @@ class CancellationToken {
 public:
     CancellationToken() = default;
 
+    [[nodiscard]] bool IsValid() const noexcept {
+        return state_ != nullptr;
+    }
+
     [[nodiscard]] bool IsCancellationRequested() const noexcept {
         if (state_ == nullptr) return false;
         std::lock_guard<std::mutex> lock(state_->mutex);
         return state_->requested;
+    }
+
+    /// Blocks until cancellation is requested.
+    void Wait() const {
+        if (state_ == nullptr) return;
+        std::unique_lock<std::mutex> lock(state_->mutex);
+        state_->condition.wait(lock, [this] {
+            return state_->requested;
+        });
+    }
+
+    /// Waits for cancellation, returning true if it arrived before timeout.
+    template <typename Rep, typename Period>
+    [[nodiscard]] bool WaitFor(
+        std::chrono::duration<Rep, Period> timeout) const {
+        if (state_ == nullptr) return false;
+        std::unique_lock<std::mutex> lock(state_->mutex);
+        return state_->condition.wait_for(lock, timeout, [this] {
+            return state_->requested;
+        });
     }
 
     /// Registers a callback that runs once when cancellation is requested.
@@ -195,6 +222,7 @@ private:
             callbacks = std::move(state->callbacks);
             for (const auto& callback : callbacks) callback->linked = false;
         }
+        state->condition.notify_all();
 
         for (auto& callback : callbacks) {
             try {

@@ -1,5 +1,6 @@
 #include "zeta/service/context_executor.h"
 #include "zeta/service/request_task_group.h"
+#include "zeta/service/retry.h"
 #include "zeta/service/propagation.h"
 #include "zeta/service/log_adapter.h"
 #include "zeta/futures/future.h"
@@ -367,4 +368,87 @@ TEST_CASE("RequestTaskGroup: expired requests do not start tasks",
     REQUIRE(status.code() == zeta::StatusCode::kDeadlineExceeded);
     REQUIRE_FALSE(started);
     REQUIRE(group.Wait().ok());
+}
+
+TEST_CASE("RequestRetry: retries transient failures until success",
+          "[service][retry]") {
+    zeta::RequestRetry retry(
+        zeta::RequestContext(),
+        zeta::RetryPolicy(
+            zeta::ExponentialBackoff(zeta::Duration(), zeta::Duration()), 3));
+    int attempts = 0;
+
+    const auto result = retry.Run([&](const zeta::RequestContext&) {
+        ++attempts;
+        if (attempts < 3) return zeta::UnavailableError("temporary");
+        return zeta::OkStatus();
+    });
+
+    REQUIRE(result.ok());
+    REQUIRE(attempts == 3);
+}
+
+TEST_CASE("RequestRetry: does not retry permanent failures",
+          "[service][retry]") {
+    zeta::RequestRetry retry(
+        zeta::RequestContext(),
+        zeta::RetryPolicy(
+            zeta::ExponentialBackoff(zeta::Duration(), zeta::Duration()), 5));
+    int attempts = 0;
+
+    const auto result = retry.Run([&](const zeta::RequestContext&) {
+        ++attempts;
+        return zeta::InvalidArgumentError("bad request");
+    });
+
+    REQUIRE(result.code() == zeta::StatusCode::kInvalidArgument);
+    REQUIRE(attempts == 1);
+}
+
+TEST_CASE("RequestRetry: supports StatusOr values",
+          "[service][retry]") {
+    zeta::RequestRetry retry(
+        zeta::RequestContext(),
+        zeta::RetryPolicy(
+            zeta::ExponentialBackoff(zeta::Duration(), zeta::Duration()), 2));
+    int attempts = 0;
+
+    const auto result = retry.Run([&](const zeta::RequestContext&)
+                                      -> zeta::StatusOr<int> {
+        ++attempts;
+        if (attempts == 1) return zeta::UnavailableError("temporary");
+        return 42;
+    });
+
+    REQUIRE(result.ok());
+    REQUIRE(*result == 42);
+    REQUIRE(attempts == 2);
+}
+
+TEST_CASE("RequestRetry: cancellation stops a backoff wait",
+          "[service][retry][cancellation]") {
+    zeta::CancellationSource cancellation;
+    auto context = zeta::RequestContext::WithDeadline(
+        zeta::Deadline::Never(), cancellation.GetToken());
+    zeta::RequestRetry retry(
+        context,
+        zeta::RetryPolicy(
+            zeta::ExponentialBackoff(zeta::Duration::Seconds(5),
+                                     zeta::Duration::Seconds(5)),
+            3));
+    std::promise<void> attempted;
+    auto attempted_result = attempted.get_future();
+
+    auto result_future = std::async(std::launch::async, [&] {
+        return retry.Run([&](const zeta::RequestContext&) {
+            attempted.set_value();
+            return zeta::UnavailableError("temporary");
+        });
+    });
+
+    REQUIRE(attempted_result.wait_for(std::chrono::seconds(1)) ==
+            std::future_status::ready);
+    REQUIRE(cancellation.RequestCancellation());
+    const auto result = result_future.get();
+    REQUIRE(result.code() == zeta::StatusCode::kCancelled);
 }

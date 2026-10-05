@@ -88,6 +88,8 @@ All notable changes to Zeta are documented here.
 - Added `RequestTaskGroup`, which combines request and group cancellation,
   propagates `RequestContext` into structured tasks, and rejects expired work
   before scheduling.
+- Added `RequestRetry`, which couples retry backoff to request deadlines and
+  cancellation and supports `Status` and `StatusOr<T>` operations.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

@@ -920,6 +920,17 @@ tasks.Spawn([](const zeta::RequestContext& task_context) {
 });
 ```
 
+`RequestRetry` applies a `RetryPolicy` without losing request cancellation or
+deadline state. Its default predicate retries transient
+`Unavailable`/`ResourceExhausted`/`Aborted` failures:
+
+```cpp
+zeta::RequestRetry retry(context, policy);
+auto result = retry.Run([](const zeta::RequestContext& task_context) {
+    return CallBackend(task_context);
+});
+```
+
 ---
 
 ## Design Principles
