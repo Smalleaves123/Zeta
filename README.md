@@ -908,6 +908,18 @@ if (!downstream.ok()) return 1;
 `zeta::WithRequestContext()` from `service/log_adapter.h` adds request, trace,
 and span fields to structured logs without coupling `zeta::log` to services.
 
+`RequestTaskGroup` binds structured task lifetime to a `RequestContext`. Tasks
+receive a derived context with the request and group cancellation sources
+combined, and expired requests are rejected before scheduling:
+
+```cpp
+zeta::RequestTaskGroup tasks(executor, context);
+tasks.Spawn([](const zeta::RequestContext& task_context) {
+    if (!task_context.Check().ok()) return;
+    // Child work observes request and group cancellation.
+});
+```
+
 ---
 
 ## Design Principles

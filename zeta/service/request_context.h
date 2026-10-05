@@ -46,6 +46,16 @@ public:
         return RequestContext(Deadline::After(timeout), std::move(cancellation));
     }
 
+    /// Returns a copy with the same request metadata and deadline but a new
+    /// cancellation token. This is useful when composing request and task
+    /// group cancellation sources.
+    [[nodiscard]] RequestContext WithCancellation(
+        CancellationToken cancellation) const {
+        RequestContext copy(*this);
+        copy.cancellation_ = std::move(cancellation);
+        return copy;
+    }
+
     [[nodiscard]] RequestContext Child() const {
         return ChildWithTimeout(Duration::Infinite());
     }

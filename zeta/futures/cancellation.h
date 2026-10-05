@@ -166,13 +166,33 @@ public:
         return CancellationToken(state_);
     }
 
+    /// Links this source to a parent token. The returned registration keeps
+    /// the link alive; cancellation of the parent requests cancellation on
+    /// this source. The callback only retains a weak state reference, so it
+    /// is safe for the source to be destroyed before the registration.
+    [[nodiscard]] CancellationRegistration Link(
+        const CancellationToken& parent) const {
+        const std::weak_ptr<detail::CancellationState> weak_state = state_;
+        return parent.Register([weak_state] {
+            if (auto state = weak_state.lock(); state != nullptr) {
+                (void)RequestStateCancellation(std::move(state));
+            }
+        });
+    }
+
     [[nodiscard]] bool RequestCancellation() noexcept {
+        return RequestStateCancellation(state_);
+    }
+
+private:
+    static bool RequestStateCancellation(
+        std::shared_ptr<detail::CancellationState> state) noexcept {
         detail::CancellationCallbackList callbacks;
         {
-            std::lock_guard<std::mutex> lock(state_->mutex);
-            if (state_->requested) return false;
-            state_->requested = true;
-            callbacks = std::move(state_->callbacks);
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->requested) return false;
+            state->requested = true;
+            callbacks = std::move(state->callbacks);
             for (const auto& callback : callbacks) callback->linked = false;
         }
 
@@ -184,8 +204,6 @@ public:
         }
         return true;
     }
-
-private:
     std::shared_ptr<detail::CancellationState> state_;
 };
 

@@ -1,4 +1,5 @@
 #include "zeta/service/context_executor.h"
+#include "zeta/service/request_task_group.h"
 #include "zeta/service/propagation.h"
 #include "zeta/service/log_adapter.h"
 #include "zeta/futures/future.h"
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <future>
 #include <string>
+#include <thread>
 
 TEST_CASE("RequestContext: defaults to an unbounded active request", "[service]") {
     const zeta::RequestContext context;
@@ -262,4 +264,107 @@ TEST_CASE("ContextExecutor: propagates context through Future continuation",
     REQUIRE(observed_result.wait_for(std::chrono::seconds(1)) ==
             std::future_status::ready);
     REQUIRE(observed_result.get());
+}
+
+TEST_CASE("RequestTaskGroup: propagates request context to tasks",
+          "[service][context][task_group]") {
+    zeta::RequestContext context = zeta::RequestContext::WithTimeout(
+        zeta::Duration::Seconds(5));
+    REQUIRE(context.SetRequestId("request-42").ok());
+    REQUIRE(context.SetTraceId("trace-7").ok());
+    REQUIRE(context.SetMetadata("tenant", "acme").ok());
+
+    zeta::ThreadPoolExecutor pool(1);
+    zeta::RequestTaskGroup group(pool, context);
+    std::promise<bool> observed;
+    auto observed_result = observed.get_future();
+
+    REQUIRE(group.Spawn([&observed](const zeta::RequestContext& task_context) {
+        const auto* current = zeta::CurrentRequestContext();
+        observed.set_value(
+            current == &task_context &&
+            task_context.request_id() == "request-42" &&
+            task_context.trace_id() == "trace-7" &&
+            task_context.GetMetadata("tenant").value_or("") == "acme" &&
+            !task_context.IsCancelled());
+    }).ok());
+
+    REQUIRE(observed_result.wait_for(std::chrono::seconds(1)) ==
+            std::future_status::ready);
+    REQUIRE(observed_result.get());
+    REQUIRE(group.Wait().ok());
+}
+
+TEST_CASE("RequestTaskGroup: request cancellation reaches running tasks",
+          "[service][context][task_group][cancellation]") {
+    zeta::CancellationSource request_cancellation;
+    auto context = zeta::RequestContext::WithDeadline(
+        zeta::Deadline::Never(), request_cancellation.GetToken());
+    zeta::ThreadPoolExecutor pool(1);
+    zeta::RequestTaskGroup group(pool, context);
+
+    std::promise<void> started;
+    auto started_result = started.get_future();
+    std::promise<bool> cancelled;
+    auto cancelled_result = cancelled.get_future();
+
+    REQUIRE(group.Spawn([&](const zeta::RequestContext& task_context) {
+        started.set_value();
+        while (!task_context.IsCancelled()) {
+            std::this_thread::yield();
+        }
+        cancelled.set_value(task_context.Check().code() ==
+                            zeta::StatusCode::kCancelled);
+    }).ok());
+
+    REQUIRE(started_result.wait_for(std::chrono::seconds(1)) ==
+            std::future_status::ready);
+    REQUIRE(request_cancellation.RequestCancellation());
+    REQUIRE(cancelled_result.wait_for(std::chrono::seconds(1)) ==
+            std::future_status::ready);
+    REQUIRE(cancelled_result.get());
+    REQUIRE(group.Wait().ok());
+}
+
+TEST_CASE("RequestTaskGroup: group cancellation reaches running tasks",
+          "[service][context][task_group][cancellation]") {
+    zeta::RequestContext context;
+    zeta::ThreadPoolExecutor pool(1);
+    zeta::RequestTaskGroup group(pool, context);
+
+    std::promise<void> started;
+    auto started_result = started.get_future();
+    std::promise<bool> cancelled;
+    auto cancelled_result = cancelled.get_future();
+
+    REQUIRE(group.Spawn([&](const zeta::RequestContext& task_context) {
+        started.set_value();
+        while (!task_context.IsCancelled()) {
+            std::this_thread::yield();
+        }
+        cancelled.set_value(task_context.IsCancelled());
+    }).ok());
+
+    REQUIRE(started_result.wait_for(std::chrono::seconds(1)) ==
+            std::future_status::ready);
+    group.Cancel();
+    REQUIRE(cancelled_result.wait_for(std::chrono::seconds(1)) ==
+            std::future_status::ready);
+    REQUIRE(cancelled_result.get());
+    REQUIRE(group.Wait().ok());
+}
+
+TEST_CASE("RequestTaskGroup: expired requests do not start tasks",
+          "[service][context][task_group][deadline]") {
+    const auto context = zeta::RequestContext::WithTimeout(zeta::Duration());
+    zeta::InlineExecutor executor;
+    zeta::RequestTaskGroup group(executor, context);
+    bool started = false;
+
+    const auto status = group.Spawn([&](const zeta::RequestContext&) {
+        started = true;
+    });
+    REQUIRE(status.code() == zeta::StatusCode::kDeadlineExceeded);
+    REQUIRE_FALSE(started);
+    REQUIRE(group.Wait().ok());
 }

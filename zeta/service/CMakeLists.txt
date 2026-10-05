@@ -4,6 +4,7 @@ zeta_module(service
     HEADERS
     log_adapter.h
     context_executor.h
+    request_task_group.h
     propagation.h
     request_context.h
     trace_context.h

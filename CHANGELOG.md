@@ -85,6 +85,9 @@ All notable changes to Zeta are documented here.
   exception-aware `merge()` for transferring non-duplicate nodes.
 - All hash-table wrappers now preserve and expose configured hash/equality
   objects, with constructors for custom stateful policies.
+- Added `RequestTaskGroup`, which combines request and group cancellation,
+  propagates `RequestContext` into structured tasks, and rejects expired work
+  before scheduling.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.
