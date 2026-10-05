@@ -1,5 +1,6 @@
 #include "zeta/service/context_executor.h"
 #include "zeta/service/circuit_breaker.h"
+#include "zeta/service/bulkhead.h"
 #include "zeta/service/request_task_group.h"
 #include "zeta/service/retry.h"
 #include "zeta/service/propagation.h"
@@ -516,4 +517,78 @@ TEST_CASE("CircuitBreaker: context status is checked before acquisition",
     REQUIRE_FALSE(deadline.ok());
     REQUIRE(deadline.status().code() ==
             zeta::StatusCode::kDeadlineExceeded);
+}
+
+TEST_CASE("Bulkhead: limits concurrent permits and releases with RAII",
+          "[service][bulkhead]") {
+    zeta::Bulkhead bulkhead(1);
+    {
+        auto first_result = bulkhead.Acquire(zeta::RequestContext());
+        REQUIRE(first_result.ok());
+        auto first = std::move(first_result).value();
+        REQUIRE(bulkhead.in_flight() == 1);
+        REQUIRE_FALSE(bulkhead.TryAcquire().has_value());
+        REQUIRE(bulkhead.available() == 0);
+    }
+    REQUIRE(bulkhead.in_flight() == 0);
+    REQUIRE(bulkhead.available() == 1);
+}
+
+TEST_CASE("Bulkhead: queued acquisition wakes when permit is released",
+          "[service][bulkhead][concurrency]") {
+    zeta::Bulkhead bulkhead(1);
+    std::future<zeta::StatusOr<zeta::Bulkhead::Permit>> pending;
+    {
+        auto first_result = bulkhead.Acquire(zeta::RequestContext());
+        REQUIRE(first_result.ok());
+        auto first = std::move(first_result).value();
+        pending = std::async(std::launch::async, [&] {
+            return bulkhead.Acquire(zeta::RequestContext());
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        REQUIRE(bulkhead.in_flight() == 1);
+    }
+
+    auto second = pending.get();
+    REQUIRE(second.ok());
+    REQUIRE(bulkhead.in_flight() == 1);
+}
+
+TEST_CASE("Bulkhead: cancellation wakes a queued acquisition",
+          "[service][bulkhead][cancellation]") {
+    zeta::Bulkhead bulkhead(1);
+    zeta::CancellationSource cancellation;
+    auto context = zeta::RequestContext::WithDeadline(
+        zeta::Deadline::Never(), cancellation.GetToken());
+    std::future<zeta::StatusOr<zeta::Bulkhead::Permit>> pending;
+    {
+        auto first_result = bulkhead.Acquire(zeta::RequestContext());
+        REQUIRE(first_result.ok());
+        auto first = std::move(first_result).value();
+        pending = std::async(std::launch::async, [&] {
+            return bulkhead.Acquire(context);
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        REQUIRE(cancellation.RequestCancellation());
+        auto result = pending.get();
+        REQUIRE_FALSE(result.ok());
+        REQUIRE(result.status().code() == zeta::StatusCode::kCancelled);
+    }
+}
+
+TEST_CASE("Bulkhead: deadline rejects a queued acquisition",
+          "[service][bulkhead][deadline]") {
+    zeta::Bulkhead bulkhead(1);
+    const auto context = zeta::RequestContext::WithTimeout(
+        zeta::Duration::Milliseconds(20));
+    auto first_result = bulkhead.Acquire(zeta::RequestContext());
+    REQUIRE(first_result.ok());
+    auto first = std::move(first_result).value();
+
+    auto pending = std::async(std::launch::async, [&] {
+        return bulkhead.Acquire(context);
+    });
+    auto result = pending.get();
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status().code() == zeta::StatusCode::kDeadlineExceeded);
 }

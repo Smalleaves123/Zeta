@@ -945,6 +945,17 @@ if (result.ok()) permit->Success();
 else permit->Failure();
 ```
 
+`Bulkhead` limits concurrent backend calls with request-aware Permit
+acquisition. A full bulkhead waits until capacity is released, or returns
+cancelled/deadline-exceeded when the request can no longer wait:
+
+```cpp
+zeta::Bulkhead backend_slots(64);
+auto slot = backend_slots.Acquire(context);
+if (!slot.ok()) return slot.status();
+return CallBackend(context);  // slot releases at scope exit
+```
+
 ---
 
 ## Design Principles

@@ -92,6 +92,8 @@ All notable changes to Zeta are documented here.
   cancellation and supports `Status` and `StatusOr<T>` operations.
 - Added a thread-safe `CircuitBreaker` with closed/open/half-open states,
   single-probe recovery, and request-aware permit acquisition.
+- Added request-aware `Bulkhead` isolation with bounded concurrency and
+  cancellation/deadline-aware waiting.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.
