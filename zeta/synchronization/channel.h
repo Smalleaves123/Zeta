@@ -4,6 +4,8 @@
 /// @file   synchronization/channel.h
 /// @brief  Thread-safe blocking queue with close semantics.
 
+#include "zeta/memory/resource_budget.h"
+
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -16,8 +18,17 @@ namespace zeta {
 template <typename T>
 class Channel {
 public:
-    explicit Channel(std::size_t capacity = 0) noexcept
-        : capacity_(capacity) {}
+    explicit Channel(std::size_t capacity = 0,
+                     ResourceBudget* budget = nullptr) noexcept
+        : capacity_(capacity), budget_(budget) {}
+
+    explicit Channel(ResourceBudget* budget) noexcept
+        : Channel(0, budget) {}
+
+    ~Channel() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ReleaseBufferedLocked();
+    }
 
     Channel(const Channel&) = delete;
     Channel& operator=(const Channel&) = delete;
@@ -31,7 +42,15 @@ public:
         });
         if (closed_) return false;
 
-        queue_.push_back(std::move(value));
+        if (budget_ != nullptr && !budget_->TryReserveQueue().ok()) {
+            return false;
+        }
+        try {
+            queue_.push_back(std::move(value));
+        } catch (...) {
+            if (budget_ != nullptr) budget_->ReleaseQueue();
+            throw;
+        }
         lock.unlock();
         not_empty_.notify_one();
         return true;
@@ -43,7 +62,15 @@ public:
             return false;
         }
 
-        queue_.push_back(std::move(value));
+        if (budget_ != nullptr && !budget_->TryReserveQueue().ok()) {
+            return false;
+        }
+        try {
+            queue_.push_back(std::move(value));
+        } catch (...) {
+            if (budget_ != nullptr) budget_->ReleaseQueue();
+            throw;
+        }
         not_empty_.notify_one();
         return true;
     }
@@ -55,6 +82,7 @@ public:
 
         std::optional<T> value(std::in_place, std::move(queue_.front()));
         queue_.pop_front();
+        ReleaseItemLocked();
         lock.unlock();
         not_full_.notify_one();
         return value;
@@ -66,6 +94,7 @@ public:
 
         std::optional<T> value(std::in_place, std::move(queue_.front()));
         queue_.pop_front();
+        ReleaseItemLocked();
         not_full_.notify_one();
         return value;
     }
@@ -90,8 +119,24 @@ public:
         return queue_.size();
     }
 
+    [[nodiscard]] ResourceBudget* budget() const noexcept {
+        return budget_;
+    }
+
 private:
+    void ReleaseItemLocked() noexcept {
+        if (budget_ != nullptr) budget_->ReleaseQueue();
+    }
+
+    void ReleaseBufferedLocked() noexcept {
+        if (budget_ != nullptr && !queue_.empty()) {
+            budget_->ReleaseQueue(queue_.size());
+        }
+        queue_.clear();
+    }
+
     const std::size_t capacity_;
+    ResourceBudget* const budget_;
     mutable std::mutex mutex_;
     std::condition_variable not_empty_;
     std::condition_variable not_full_;

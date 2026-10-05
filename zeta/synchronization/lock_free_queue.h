@@ -4,6 +4,8 @@
 /// @file   synchronization/lock_free_queue.h
 /// @brief  Fixed-capacity MPMC queue using atomic sequence slots.
 
+#include "zeta/memory/resource_budget.h"
+
 #include <atomic>
 #include <bit>
 #include <cstddef>
@@ -30,7 +32,9 @@ class LockFreeQueue {
     };
 
 public:
-    explicit LockFreeQueue(std::size_t capacity) {
+    explicit LockFreeQueue(std::size_t capacity,
+                           ResourceBudget* budget = nullptr)
+        : budget_(budget) {
         if (capacity == 0 ||
             capacity > (std::numeric_limits<std::size_t>::max() >> 1)) {
             throw std::invalid_argument("lock-free queue capacity is invalid");
@@ -46,7 +50,18 @@ public:
                 "lock-free queue storage is too large");
         }
         mask_ = capacity_ - 1;
-        cells_ = std::make_unique<Cell[]>(capacity_);
+        const std::size_t bytes = capacity_ * sizeof(Cell);
+        if (budget_ != nullptr) {
+            const Status status = budget_->TryReserveMemory(bytes);
+            if (!status.ok()) throw std::bad_alloc();
+        }
+        try {
+            cells_ = std::make_unique<Cell[]>(capacity_);
+        } catch (...) {
+            if (budget_ != nullptr) budget_->ReleaseMemory(bytes);
+            throw;
+        }
+        reserved_memory_ = bytes;
         for (std::size_t index = 0; index < capacity_; ++index) {
             cells_[index].sequence.store(index, std::memory_order_relaxed);
         }
@@ -60,9 +75,16 @@ public:
     /// Destruction must not race with producers or consumers.
     ~LockFreeQueue() {
         while (TryPop().has_value()) {}
+        if (budget_ != nullptr && reserved_memory_ != 0) {
+            budget_->ReleaseMemory(reserved_memory_);
+        }
     }
 
     [[nodiscard]] bool TryPush(T value) {
+        if (budget_ != nullptr && !budget_->TryReserveQueue().ok()) {
+            return false;
+        }
+        bool reserved_item = budget_ != nullptr;
         std::size_t position =
             enqueue_position_.value.load(std::memory_order_relaxed);
         Cell* cell = nullptr;
@@ -80,6 +102,7 @@ public:
                     break;
                 }
             } else if (difference < 0) {
+                if (reserved_item) budget_->ReleaseQueue();
                 return false;
             } else {
                 position =
@@ -120,6 +143,7 @@ public:
         T* value = Data(*cell);
         std::optional<T> result(std::in_place, std::move(*value));
         std::destroy_at(value);
+        if (budget_ != nullptr) budget_->ReleaseQueue();
         cell->sequence.store(
             position + capacity_, std::memory_order_release);
         return result;
@@ -141,6 +165,10 @@ public:
 
     [[nodiscard]] bool Empty() const noexcept { return Size() == 0; }
 
+    [[nodiscard]] ResourceBudget* budget() const noexcept {
+        return budget_;
+    }
+
 private:
     // Keep the producer and consumer counters on separate cache lines.
     struct alignas(64) PaddedPosition {
@@ -156,6 +184,8 @@ private:
     std::size_t mask_ = 0;
     PaddedPosition enqueue_position_;
     PaddedPosition dequeue_position_;
+    ResourceBudget* const budget_ = nullptr;
+    std::size_t reserved_memory_ = 0;
 };
 
 } // namespace zeta

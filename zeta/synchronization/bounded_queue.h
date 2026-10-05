@@ -4,6 +4,8 @@
 /// @file   synchronization/bounded_queue.h
 /// @brief  Mutex-protected non-blocking queue with a fixed capacity.
 
+#include "zeta/memory/resource_budget.h"
+
 #include <cstddef>
 #include <deque>
 #include <mutex>
@@ -16,10 +18,15 @@ namespace zeta {
 template <typename T>
 class BoundedQueue {
 public:
-    explicit BoundedQueue(std::size_t capacity) : capacity_(capacity) {
+    explicit BoundedQueue(std::size_t capacity, ResourceBudget* budget = nullptr)
+        : capacity_(capacity), budget_(budget) {
         if (capacity == 0) {
             throw std::invalid_argument("bounded queue capacity must not be zero");
         }
+    }
+
+    ~BoundedQueue() {
+        Clear();
     }
 
     BoundedQueue(const BoundedQueue&) = delete;
@@ -30,7 +37,13 @@ public:
     [[nodiscard]] bool TryPush(T value) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (queue_.size() == capacity_) return false;
-        queue_.push_back(std::move(value));
+        if (budget_ != nullptr && !budget_->TryReserveQueue().ok()) return false;
+        try {
+            queue_.push_back(std::move(value));
+        } catch (...) {
+            if (budget_ != nullptr) budget_->ReleaseQueue();
+            throw;
+        }
         return true;
     }
 
@@ -39,11 +52,15 @@ public:
         if (queue_.empty()) return std::nullopt;
         std::optional<T> value(std::in_place, std::move(queue_.front()));
         queue_.pop_front();
+        if (budget_ != nullptr) budget_->ReleaseQueue();
         return value;
     }
 
     void Clear() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (budget_ != nullptr && !queue_.empty()) {
+            budget_->ReleaseQueue(queue_.size());
+        }
         queue_.clear();
     }
 
@@ -65,8 +82,13 @@ public:
         return queue_.size() == capacity_;
     }
 
+    [[nodiscard]] ResourceBudget* budget() const noexcept {
+        return budget_;
+    }
+
 private:
     const std::size_t capacity_;
+    ResourceBudget* const budget_;
     mutable std::mutex mutex_;
     std::deque<T> queue_;
 };

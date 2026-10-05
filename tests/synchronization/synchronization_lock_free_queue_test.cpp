@@ -1,4 +1,5 @@
 #include "zeta/synchronization/lock_free_queue.h"
+#include "zeta/memory/resource_budget.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -96,4 +97,20 @@ TEST_CASE("LockFreeQueue: propagates throwing lvalue copies",
 
     REQUIRE_THROWS_AS(queue.TryPush(value), std::runtime_error);
     REQUIRE(queue.Empty());
+}
+
+TEST_CASE("LockFreeQueue: accounts backing storage and queue items",
+          "[sync][queue][budget]") {
+    zeta::ResourceBudget budget({std::numeric_limits<std::size_t>::max(), 1,
+                                 zeta::Duration::Infinite()});
+    {
+        zeta::LockFreeQueue<int> queue(1, &budget);
+        REQUIRE(budget.MemoryUsed() != 0);
+        REQUIRE(queue.TryPush(1));
+        REQUIRE_FALSE(queue.TryPush(2));
+        REQUIRE(budget.QueueUsed() == 1);
+        REQUIRE(queue.TryPop().has_value());
+        REQUIRE(budget.QueueUsed() == 0);
+    }
+    REQUIRE(budget.MemoryUsed() == 0);
 }
