@@ -68,7 +68,7 @@ public:
         , policy_(std::move(policy))
         , predicate_(predicate ? std::move(predicate)
                                : RetryPredicate(DefaultPredicate))
-        , budget_(budget) {}
+        , budget_(budget != nullptr ? budget : context_.budget()) {}
 
     [[nodiscard]] const RequestContext& context() const noexcept {
         return context_;

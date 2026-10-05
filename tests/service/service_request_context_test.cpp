@@ -658,10 +658,10 @@ TEST_CASE("RequestCall: stops when request CPU budget is exhausted",
         std::numeric_limits<std::size_t>::max(),
         zeta::Duration::Milliseconds(1)});
     zeta::RequestCall call(
-        zeta::RequestContext(),
+        zeta::RequestContext().WithBudget(&budget),
         zeta::RetryPolicy(
             zeta::ExponentialBackoff(zeta::Duration(), zeta::Duration()), 3),
-        nullptr, nullptr, {}, &budget);
+        nullptr, nullptr);
 
     const auto result = call.Run([](const zeta::RequestContext&) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -670,4 +670,5 @@ TEST_CASE("RequestCall: stops when request CPU budget is exhausted",
 
     REQUIRE(result.code() == zeta::StatusCode::kResourceExhausted);
     REQUIRE(budget.CpuExceeded());
+    REQUIRE(call.budget() == &budget);
 }

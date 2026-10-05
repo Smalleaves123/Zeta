@@ -5,6 +5,7 @@
 /// @brief  Request-scoped metadata, deadline, and cancellation state.
 
 #include "zeta/futures/cancellation.h"
+#include "zeta/memory/resource_budget.h"
 #include "zeta/service/trace_context.h"
 #include "zeta/status/status.h"
 #include "zeta/time/stopwatch.h"
@@ -33,17 +34,23 @@ public:
         : deadline_(Deadline::Never()) {}
 
     explicit RequestContext(
-        Deadline deadline, CancellationToken cancellation = {}) noexcept
-        : deadline_(deadline), cancellation_(std::move(cancellation)) {}
+        Deadline deadline, CancellationToken cancellation = {},
+        ResourceBudget* budget = nullptr) noexcept
+        : deadline_(deadline)
+        , cancellation_(std::move(cancellation))
+        , budget_(budget) {}
 
     [[nodiscard]] static RequestContext WithDeadline(
-        Deadline deadline, CancellationToken cancellation = {}) noexcept {
-        return RequestContext(deadline, std::move(cancellation));
+        Deadline deadline, CancellationToken cancellation = {},
+        ResourceBudget* budget = nullptr) noexcept {
+        return RequestContext(deadline, std::move(cancellation), budget);
     }
 
     [[nodiscard]] static RequestContext WithTimeout(
-        Duration timeout, CancellationToken cancellation = {}) noexcept {
-        return RequestContext(Deadline::After(timeout), std::move(cancellation));
+        Duration timeout, CancellationToken cancellation = {},
+        ResourceBudget* budget = nullptr) noexcept {
+        return RequestContext(
+            Deadline::After(timeout), std::move(cancellation), budget);
     }
 
     /// Returns a copy with the same request metadata and deadline but a new
@@ -71,6 +78,7 @@ public:
         child.trace_id_ = trace_id_;
         child.trace_context_ = trace_context_;
         child.metadata_ = metadata_;
+        child.budget_ = budget_;
         return child;
     }
 
@@ -102,6 +110,16 @@ public:
 
     [[nodiscard]] const CancellationToken& cancellation() const noexcept {
         return cancellation_;
+    }
+
+    [[nodiscard]] ResourceBudget* budget() const noexcept {
+        return budget_;
+    }
+
+    [[nodiscard]] RequestContext WithBudget(ResourceBudget* budget) const {
+        RequestContext copy(*this);
+        copy.budget_ = budget;
+        return copy;
     }
 
     [[nodiscard]] Status SetRequestId(std::string request_id) {
@@ -188,6 +206,7 @@ private:
     std::string trace_id_;
     std::optional<TraceContext> trace_context_;
     Metadata metadata_;
+    ResourceBudget* budget_ = nullptr;
 };
 
 } // namespace zeta
