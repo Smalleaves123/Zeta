@@ -1,4 +1,5 @@
 #include "zeta/service/context_executor.h"
+#include "zeta/service/circuit_breaker.h"
 #include "zeta/service/request_task_group.h"
 #include "zeta/service/retry.h"
 #include "zeta/service/propagation.h"
@@ -451,4 +452,68 @@ TEST_CASE("RequestRetry: cancellation stops a backoff wait",
     REQUIRE(cancellation.RequestCancellation());
     const auto result = result_future.get();
     REQUIRE(result.code() == zeta::StatusCode::kCancelled);
+}
+
+TEST_CASE("CircuitBreaker: opens after threshold failures",
+          "[service][circuit_breaker]") {
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 2,
+        .open_duration = zeta::Duration::Seconds(10),
+        .half_open_success_threshold = 1,
+    });
+
+    auto first = breaker.TryAcquire();
+    REQUIRE(first.has_value());
+    first->Failure();
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kClosed);
+
+    auto second = breaker.TryAcquire();
+    REQUIRE(second.has_value());
+    second->Failure();
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kOpen);
+    REQUIRE_FALSE(breaker.TryAcquire().has_value());
+    REQUIRE(breaker.consecutive_failures() == 2);
+}
+
+TEST_CASE("CircuitBreaker: half-open probe recovers after success",
+          "[service][circuit_breaker]") {
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 1,
+        .open_duration = zeta::Duration(),
+        .half_open_success_threshold = 1,
+    });
+
+    auto failed = breaker.TryAcquire();
+    REQUIRE(failed.has_value());
+    failed->Failure();
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kHalfOpen);
+
+    auto probe = breaker.TryAcquire();
+    REQUIRE(probe.has_value());
+    REQUIRE(probe->state() == zeta::CircuitBreaker::State::kHalfOpen);
+    REQUIRE_FALSE(breaker.TryAcquire().has_value());
+    probe->Success();
+
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kClosed);
+    REQUIRE(breaker.TryAcquire().has_value());
+}
+
+TEST_CASE("CircuitBreaker: context status is checked before acquisition",
+          "[service][circuit_breaker][context]") {
+    zeta::CancellationSource cancellation;
+    auto context = zeta::RequestContext::WithDeadline(
+        zeta::Deadline::Never(), cancellation.GetToken());
+    REQUIRE(cancellation.RequestCancellation());
+
+    zeta::CircuitBreaker breaker;
+    auto cancelled = breaker.Acquire(context);
+    REQUIRE_FALSE(cancelled.ok());
+    REQUIRE(cancelled.status().code() == zeta::StatusCode::kCancelled);
+
+    const auto expired =
+        zeta::RequestContext::WithTimeout(zeta::Duration());
+    auto deadline = breaker.Acquire(expired);
+    REQUIRE_FALSE(deadline.ok());
+    REQUIRE(deadline.status().code() ==
+            zeta::StatusCode::kDeadlineExceeded);
 }

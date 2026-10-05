@@ -6,6 +6,7 @@ zeta_module(service
     context_executor.h
     request_task_group.h
     retry.h
+    circuit_breaker.h
     propagation.h
     request_context.h
     trace_context.h

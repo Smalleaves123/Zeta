@@ -90,6 +90,8 @@ All notable changes to Zeta are documented here.
   before scheduling.
 - Added `RequestRetry`, which couples retry backoff to request deadlines and
   cancellation and supports `Status` and `StatusOr<T>` operations.
+- Added a thread-safe `CircuitBreaker` with closed/open/half-open states,
+  single-probe recovery, and request-aware permit acquisition.
 - Package smoke coverage now links every exported module target and includes
   representative headers from the previously untested modules.
 - Added a Windows MSVC 2022 configure, build, and test preset to CI.

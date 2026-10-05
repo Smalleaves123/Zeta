@@ -931,6 +931,20 @@ auto result = retry.Run([](const zeta::RequestContext& task_context) {
 });
 ```
 
+`CircuitBreaker` exposes a move-only permit. Successful calls close or
+recover the breaker; failed or abandoned permits count as failures. The
+context-aware `Acquire()` rejects cancelled and expired requests before
+opening a backend call.
+
+```cpp
+zeta::CircuitBreaker breaker;
+auto permit = breaker.Acquire(context);
+if (!permit.ok()) return permit.status();
+auto result = CallBackend(context);
+if (result.ok()) permit->Success();
+else permit->Failure();
+```
+
 ---
 
 ## Design Principles
