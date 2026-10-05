@@ -1,4 +1,5 @@
 #include "zeta/memory/byte_buffer.h"
+#include "zeta/memory/resource_budget.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -92,4 +93,37 @@ TEST_CASE("ByteBuffer: appends its own binary slice with spare capacity",
     REQUIRE(std::equal(buffer.ReadableBytes().begin(),
                        buffer.ReadableBytes().end(), expected.begin(),
                        expected.end()));
+}
+
+TEST_CASE("ByteBuffer: enforces and releases shared memory budget",
+          "[memory][byte_buffer][budget]") {
+    zeta::ResourceBudget budget({8, 4, zeta::Duration::Infinite()});
+    {
+        zeta::ByteBuffer buffer(&budget);
+        REQUIRE(buffer.TryAppend("abcd").ok());
+        REQUIRE(budget.MemoryUsed() == 4);
+        REQUIRE_FALSE(buffer.TryAppend("efghi").ok());
+        REQUIRE(budget.MemoryUsed() == 4);
+        REQUIRE_FALSE(buffer.TryReserve(9).ok());
+        buffer.Clear();
+        REQUIRE(budget.MemoryUsed() == 4);
+    }
+    REQUIRE(budget.MemoryUsed() == 0);
+}
+
+TEST_CASE("ByteBuffer: copies and moves budget ownership safely",
+          "[memory][byte_buffer][budget]") {
+    zeta::ResourceBudget budget({16, 4, zeta::Duration::Infinite()});
+    zeta::ByteBuffer source(8, &budget);
+    source.Append("payload");
+    REQUIRE(budget.MemoryUsed() == 8);
+
+    {
+        zeta::ByteBuffer copy(source);
+        REQUIRE(budget.MemoryUsed() == 16);
+        zeta::ByteBuffer moved(std::move(copy));
+        REQUIRE(budget.MemoryUsed() == 16);
+        REQUIRE(moved.ReadableView().AsStringView() == "payload");
+    }
+    REQUIRE(budget.MemoryUsed() == 8);
 }
