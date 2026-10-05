@@ -1,6 +1,6 @@
 # futures/ module — asynchronous value and cancellation composition
 zeta_module(futures
-    DEPS zeta_status
+    DEPS zeta_memory zeta_status
     HEADERS
     async_queue.h
     cancellation.h

@@ -6,6 +6,7 @@
 
 #include "zeta/futures/cancellation.h"
 #include "zeta/futures/future.h"
+#include "zeta/memory/resource_budget.h"
 
 #include <cstddef>
 #include <deque>
@@ -35,9 +36,17 @@ class AsyncQueue {
     };
 
     struct State {
-        explicit State(std::size_t capacity) : capacity(capacity) {}
+        State(std::size_t capacity, ResourceBudget* budget)
+            : capacity(capacity), budget(budget) {}
+
+        ~State() {
+            if (budget != nullptr && !values.empty()) {
+                budget->ReleaseQueue(values.size());
+            }
+        }
 
         const std::size_t capacity;
+        ResourceBudget* const budget;
         std::mutex mutex;
         std::deque<T> values;
         WaiterList waiters;
@@ -51,8 +60,12 @@ public:
     /// A zero capacity creates an unbounded queue. A non-zero capacity limits
     /// buffered values; Send() returns ResourceExhaustedError when that limit
     /// is reached and no receiver is waiting.
-    explicit AsyncQueue(std::size_t capacity = 0)
-        : state_(std::make_shared<State>(capacity)) {}
+    explicit AsyncQueue(std::size_t capacity = 0,
+                        ResourceBudget* budget = nullptr)
+        : state_(std::make_shared<State>(capacity, budget)) {}
+
+    explicit AsyncQueue(ResourceBudget* budget)
+        : AsyncQueue(0, budget) {}
 
     AsyncQueue(const AsyncQueue&) = delete;
     AsyncQueue& operator=(const AsyncQueue&) = delete;
@@ -79,6 +92,7 @@ public:
                 waiter->active = false;
                 value.emplace(std::move(state_->values.front()));
                 state_->values.pop_front();
+                ReleaseBufferedItemLocked();
             } else if (state_->closed) {
                 waiter->active = false;
                 error = state_->close_status;
@@ -146,7 +160,19 @@ public:
                     state_->values.size() >= state_->capacity) {
                     return ResourceExhaustedError("async queue is full");
                 }
-                state_->values.push_back(std::move(value));
+                if (state_->budget != nullptr) {
+                    const Status budget_status =
+                        state_->budget->TryReserveQueue();
+                    if (!budget_status.ok()) return budget_status;
+                }
+                try {
+                    state_->values.push_back(std::move(value));
+                } catch (...) {
+                    if (state_->budget != nullptr) {
+                        state_->budget->ReleaseQueue();
+                    }
+                    throw;
+                }
                 return OkStatus();
             }
         }
@@ -159,6 +185,7 @@ public:
         if (state_->values.empty()) return std::nullopt;
         std::optional<T> value(std::in_place, std::move(state_->values.front()));
         state_->values.pop_front();
+        ReleaseBufferedItemLocked();
         return value;
     }
 
@@ -199,7 +226,15 @@ public:
         return state_->waiters.size();
     }
 
+    [[nodiscard]] ResourceBudget* budget() const noexcept {
+        return state_->budget;
+    }
+
 private:
+    void ReleaseBufferedItemLocked() noexcept {
+        if (state_->budget != nullptr) state_->budget->ReleaseQueue();
+    }
+
     std::shared_ptr<State> state_;
 };
 

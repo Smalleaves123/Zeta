@@ -1,12 +1,14 @@
 #include "zeta/futures/async_queue.h"
 #include "zeta/futures/executor.h"
 #include "zeta/futures/task_group.h"
+#include "zeta/memory/resource_budget.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <exception>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -168,6 +170,26 @@ TEST_CASE("AsyncQueue: delivers values and enforces capacity",
     REQUIRE(result.value() == 42);
     queue.Close();
     REQUIRE_FALSE(std::move(queue.Receive()).Get().ok());
+}
+
+TEST_CASE("AsyncQueue: shares queue-item budget across producers",
+          "[futures][async_queue][budget]") {
+    zeta::ResourceBudget budget({std::numeric_limits<std::size_t>::max(), 2,
+                                 zeta::Duration::Infinite()});
+    zeta::AsyncQueue<int> first(0, &budget);
+    zeta::AsyncQueue<int> second(0, &budget);
+
+    REQUIRE(first.Send(1).ok());
+    REQUIRE(second.Send(2).ok());
+    REQUIRE(first.TrySend(3).code() == zeta::StatusCode::kResourceExhausted);
+    REQUIRE(budget.QueueUsed() == 2);
+
+    REQUIRE(std::move(first.Receive()).Get().ok());
+    REQUIRE(budget.QueueUsed() == 1);
+    second.Close();
+    REQUIRE(budget.QueueUsed() == 1);
+    REQUIRE(std::move(second.Receive()).Get().ok());
+    REQUIRE(budget.QueueUsed() == 0);
 }
 
 TEST_CASE("AsyncQueue: pending receive observes cancellation",
