@@ -12,9 +12,9 @@ add_subdirectory(numeric)
 add_subdirectory(synchronization)
 
 # ── Core values and platform abstractions ─────────────────────────
-add_subdirectory(memory)
 add_subdirectory(status)
 add_subdirectory(time)
+add_subdirectory(memory)
 add_subdirectory(strings)
 add_subdirectory(types)
 

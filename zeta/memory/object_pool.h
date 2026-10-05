@@ -19,8 +19,9 @@ template <typename T>
 class ObjectPool {
 public:
     explicit ObjectPool(
-        std::size_t objects_per_chunk = MemoryPool::kDefaultBlocksPerChunk)
-        : storage_(sizeof(T), alignof(T), objects_per_chunk) {}
+        std::size_t objects_per_chunk = MemoryPool::kDefaultBlocksPerChunk,
+        ResourceBudget* budget = nullptr)
+        : storage_(sizeof(T), alignof(T), objects_per_chunk, budget) {}
 
     ~ObjectPool() {
         Clear();
@@ -85,6 +86,10 @@ public:
 
     [[nodiscard]] std::size_t Available() const noexcept {
         return storage_.Available();
+    }
+
+    [[nodiscard]] ResourceBudget* budget() const noexcept {
+        return storage_.budget();
     }
 
 private:
