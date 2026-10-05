@@ -5,8 +5,10 @@
 /// @brief  Request-aware retry with deadline and cancellation propagation.
 
 #include "zeta/service/request_context.h"
+#include "zeta/memory/resource_budget.h"
 #include "zeta/status/statusor.h"
 #include "zeta/time/retry.h"
+#include "zeta/time/stopwatch.h"
 
 #include <concepts>
 #include <chrono>
@@ -60,11 +62,13 @@ public:
 
     RequestRetry(RequestContext context,
                  RetryPolicy policy,
-                 RetryPredicate predicate = {})
+                 RetryPredicate predicate = {},
+                 ResourceBudget* budget = nullptr)
         : context_(std::move(context))
         , policy_(std::move(policy))
         , predicate_(predicate ? std::move(predicate)
-                               : RetryPredicate(DefaultPredicate)) {}
+                               : RetryPredicate(DefaultPredicate))
+        , budget_(budget) {}
 
     [[nodiscard]] const RequestContext& context() const noexcept {
         return context_;
@@ -72,6 +76,10 @@ public:
 
     [[nodiscard]] const RetryPolicy& policy() const noexcept {
         return policy_;
+    }
+
+    [[nodiscard]] ResourceBudget* budget() const noexcept {
+        return budget_;
     }
 
     template <typename Operation>
@@ -90,7 +98,17 @@ public:
                     request_status);
             }
 
+            if (budget_ != nullptr && budget_->CpuExceeded()) {
+                return service_internal::RetryResultTraits<Result>::FromStatus(
+                    ResourceExhaustedError("request CPU budget exceeded"));
+            }
+
+            Stopwatch stopwatch;
             Result result = std::invoke(operation, context_);
+            if (budget_ != nullptr && !budget_->RecordCpu(stopwatch.Elapsed())) {
+                return service_internal::RetryResultTraits<Result>::FromStatus(
+                    ResourceExhaustedError("request CPU budget exceeded"));
+            }
             const auto& result_status =
                 service_internal::RetryResultTraits<Result>::status(result);
             if (service_internal::RetryResultTraits<Result>::ok(result) ||
@@ -136,6 +154,7 @@ private:
     RequestContext context_;
     RetryPolicy policy_;
     RetryPredicate predicate_;
+    ResourceBudget* budget_ = nullptr;
 };
 
 } // namespace zeta

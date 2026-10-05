@@ -7,6 +7,7 @@
 #include "zeta/service/bulkhead.h"
 #include "zeta/service/circuit_breaker.h"
 #include "zeta/service/retry.h"
+#include "zeta/memory/resource_budget.h"
 
 #include <functional>
 #include <optional>
@@ -22,9 +23,10 @@ public:
                 RetryPolicy policy,
                 CircuitBreaker* breaker = nullptr,
                 Bulkhead* bulkhead = nullptr,
-                RequestRetry::RetryPredicate predicate = {})
+                RequestRetry::RetryPredicate predicate = {},
+                ResourceBudget* budget = nullptr)
         : context_(std::move(context))
-        , retry_(context_, std::move(policy), std::move(predicate))
+        , retry_(context_, std::move(policy), std::move(predicate), budget)
         , breaker_(breaker)
         , bulkhead_(bulkhead) {}
 
@@ -33,6 +35,10 @@ public:
 
     [[nodiscard]] const RequestContext& context() const noexcept {
         return context_;
+    }
+
+    [[nodiscard]] ResourceBudget* budget() const noexcept {
+        return retry_.budget();
     }
 
     template <typename Operation>

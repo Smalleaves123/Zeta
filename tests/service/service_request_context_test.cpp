@@ -8,6 +8,7 @@
 #include "zeta/service/log_adapter.h"
 #include "zeta/futures/future.h"
 #include "zeta/log/formatters.h"
+#include "zeta/memory/resource_budget.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <limits>
 #include <string>
 #include <thread>
 
@@ -647,4 +649,25 @@ TEST_CASE("RequestCall: open breaker rejects before operation",
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.code() == zeta::StatusCode::kUnavailable);
     REQUIRE(attempts == 0);
+}
+
+TEST_CASE("RequestCall: stops when request CPU budget is exhausted",
+          "[service][request_call][budget]") {
+    zeta::ResourceBudget budget({
+        std::numeric_limits<std::size_t>::max(),
+        std::numeric_limits<std::size_t>::max(),
+        zeta::Duration::Milliseconds(1)});
+    zeta::RequestCall call(
+        zeta::RequestContext(),
+        zeta::RetryPolicy(
+            zeta::ExponentialBackoff(zeta::Duration(), zeta::Duration()), 3),
+        nullptr, nullptr, {}, &budget);
+
+    const auto result = call.Run([](const zeta::RequestContext&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return zeta::OkStatus();
+    });
+
+    REQUIRE(result.code() == zeta::StatusCode::kResourceExhausted);
+    REQUIRE(budget.CpuExceeded());
 }
