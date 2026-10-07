@@ -99,12 +99,17 @@ public:
     }
 
     [[nodiscard]] bool IsDone() const noexcept {
-        return IsCancelled() || IsExpired();
+        return IsCancelled() || IsExpired() || IsCpuExhausted();
+    }
+
+    [[nodiscard]] bool IsCpuExhausted() const noexcept {
+        return budget_ != nullptr && budget_->CpuExceeded();
     }
 
     [[nodiscard]] Status Check() const {
         if (IsCancelled()) return CancelledError("request cancelled");
         if (IsExpired()) return DeadlineExceededError("request deadline exceeded");
+        if (IsCpuExhausted()) return ResourceExhaustedError("request CPU budget exhausted");
         return OkStatus();
     }
 

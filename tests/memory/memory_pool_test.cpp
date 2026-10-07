@@ -103,6 +103,33 @@ TEST_CASE("BudgetAllocator: vector ownership transfers across budgets",
     REQUIRE(first_budget.MemoryUsed() == 0);
 }
 
+TEST_CASE("ResourceBudget: CPU limits reject zero and exact exhaustion",
+          "[memory][budget][cpu]") {
+    zeta::ResourceBudget::Limits limits;
+    limits.cpu_time = zeta::Duration();
+    zeta::ResourceBudget zero(limits);
+    REQUIRE(zero.CpuExceeded());
+    REQUIRE_FALSE(zero.RecordCpu(zeta::Duration()));
+    REQUIRE(zero.CpuRemaining() == zeta::Duration());
+
+    limits.cpu_time = zeta::Duration::Milliseconds(3);
+    zeta::ResourceBudget finite(limits);
+    REQUIRE(finite.RecordCpu(zeta::Duration::Milliseconds(-1)));
+    REQUIRE(finite.CpuUsed() == zeta::Duration());
+    REQUIRE_FALSE(finite.RecordCpu(limits.cpu_time));
+    REQUIRE(finite.CpuExceeded());
+    REQUIRE(finite.CpuRemaining() == zeta::Duration());
+    finite.ResetCpu();
+    REQUIRE_FALSE(finite.CpuExceeded());
+
+    zeta::ResourceBudget unlimited;
+    REQUIRE(unlimited.RecordCpu(zeta::Duration::Infinite()));
+    REQUIRE(unlimited.RecordCpu(zeta::Duration::Seconds(1)));
+    REQUIRE(unlimited.CpuUsed() == zeta::Duration::Infinite());
+    REQUIRE_FALSE(unlimited.CpuExceeded());
+    REQUIRE(unlimited.CpuRemaining() == zeta::Duration::Infinite());
+}
+
 TEST_CASE("MemoryPool: budget accounts chunks and releases on clear",
           "[memory][pool][budget]") {
     zeta::MemoryPool sizing(sizeof(std::uint64_t), alignof(std::uint64_t), 2);

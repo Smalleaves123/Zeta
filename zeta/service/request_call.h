@@ -25,8 +25,8 @@ public:
                 Bulkhead* bulkhead = nullptr,
                 RequestRetry::RetryPredicate predicate = {},
                 ResourceBudget* budget = nullptr)
-        : context_(std::move(context))
-        , retry_(context_, std::move(policy), std::move(predicate), budget)
+        : context_(budget != nullptr ? context.WithBudget(budget) : std::move(context))
+        , retry_(context_, std::move(policy), std::move(predicate))
         , breaker_(breaker)
         , bulkhead_(bulkhead) {}
 
@@ -50,6 +50,15 @@ public:
             std::invoke_result_t<Operation&, const RequestContext&>>;
         static_assert(service_internal::RetryResult<Result>,
                       "RequestCall operation must return Status or StatusOr<T>");
+
+        if (!service_internal::CpuBudgetScope::Checkpoint(budget())) {
+            return service_internal::RetryResultTraits<Result>::FromStatus(
+                UnavailableError("thread CPU clock unavailable"));
+        }
+        const Status request_status = context_.Check();
+        if (!request_status.ok()) {
+            return service_internal::RetryResultTraits<Result>::FromStatus(request_status);
+        }
 
         std::optional<Bulkhead::Permit> bulkhead_permit;
         if (bulkhead_ != nullptr) {

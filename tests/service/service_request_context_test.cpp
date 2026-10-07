@@ -13,13 +13,40 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <thread>
+
+namespace {
+
+void ConsumeThreadCpu(zeta::Duration duration) {
+    const auto start = zeta::ThreadCpuClock::Now();
+    REQUIRE(start.has_value());
+    const auto deadline = zeta::Clock::Now() + zeta::Duration::Seconds(5).ToNanoseconds();
+    std::atomic<unsigned> work{0};
+    for (;;) {
+        for (unsigned i = 0; i < 1000; ++i) {
+            work.fetch_add(i, std::memory_order_relaxed);
+        }
+        const auto now = zeta::ThreadCpuClock::Now();
+        REQUIRE(now.has_value());
+        if (*now - *start >= duration) return;
+        REQUIRE(zeta::Clock::Now() < deadline);
+    }
+}
+
+zeta::RetryPolicy ImmediateRetries() {
+    return zeta::RetryPolicy(
+        zeta::ExponentialBackoff(zeta::Duration(), zeta::Duration()), 3);
+}
+
+} // namespace
 
 TEST_CASE("RequestContext: defaults to an unbounded active request", "[service]") {
     const zeta::RequestContext context;
@@ -653,6 +680,7 @@ TEST_CASE("RequestCall: open breaker rejects before operation",
 
 TEST_CASE("RequestCall: stops when request CPU budget is exhausted",
           "[service][request_call][budget]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
     zeta::ResourceBudget budget({
         std::numeric_limits<std::size_t>::max(),
         std::numeric_limits<std::size_t>::max(),
@@ -664,11 +692,171 @@ TEST_CASE("RequestCall: stops when request CPU budget is exhausted",
         nullptr, nullptr);
 
     const auto result = call.Run([](const zeta::RequestContext&) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
         return zeta::OkStatus();
     });
 
     REQUIRE(result.code() == zeta::StatusCode::kResourceExhausted);
     REQUIRE(budget.CpuExceeded());
     REQUIRE(call.budget() == &budget);
+}
+
+TEST_CASE("RequestRetry: sleeping operations and backoff do not consume CPU time",
+          "[service][retry][budget]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget::Limits limits;
+    limits.cpu_time = zeta::Duration::Milliseconds(10);
+    zeta::ResourceBudget budget(limits);
+    zeta::RequestRetry retry(
+        zeta::RequestContext().WithBudget(&budget),
+        zeta::RetryPolicy(zeta::ExponentialBackoff(
+            zeta::Duration::Milliseconds(20), zeta::Duration::Milliseconds(20)), 2));
+    int attempts = 0;
+    const auto result = retry.Run([&](const zeta::RequestContext&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return ++attempts == 1 ? zeta::UnavailableError("try again") : zeta::OkStatus();
+    });
+    REQUIRE(result.ok());
+    REQUIRE(attempts == 2);
+    REQUIRE(budget.CpuUsed() < limits.cpu_time);
+}
+
+TEST_CASE("RequestCall: zero budget rejects before acquiring backend policies",
+          "[service][request_call][budget]") {
+    zeta::ResourceBudget::Limits limits;
+    limits.cpu_time = zeta::Duration();
+    zeta::ResourceBudget budget(limits);
+    zeta::ResourceBudget inherited;
+    zeta::Bulkhead bulkhead(1);
+    auto occupied = bulkhead.TryAcquire();
+    REQUIRE(occupied.has_value());
+    zeta::CircuitBreaker breaker;
+    zeta::RequestCall call(zeta::RequestContext().WithBudget(&inherited),
+                           ImmediateRetries(), &breaker, &bulkhead, {}, &budget);
+    REQUIRE(call.context().budget() == &budget);
+    REQUIRE(call.context().IsDone());
+    REQUIRE(call.context().IsCpuExhausted());
+    int attempts = 0;
+    const auto result = call.Run([&](const zeta::RequestContext&) {
+        ++attempts;
+        return zeta::OkStatus();
+    });
+    REQUIRE(result.code() == zeta::StatusCode::kResourceExhausted);
+    REQUIRE(attempts == 0);
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kClosed);
+}
+
+TEST_CASE("RequestRetry: explicit budgets propagate to operations and children",
+          "[service][retry][budget]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget inherited;
+    zeta::ResourceBudget override;
+    zeta::RequestRetry retry(zeta::RequestContext().WithBudget(&inherited),
+                            ImmediateRetries(), {}, &override);
+    REQUIRE(retry.context().budget() == &override);
+    const auto result = retry.Run([&](const zeta::RequestContext& ctx) {
+        REQUIRE(ctx.budget() == &override);
+        REQUIRE(ctx.Child().budget() == &override);
+        REQUIRE(ctx.ChildWithTimeout(zeta::Duration::Seconds(1)).budget() == &override);
+        return zeta::StatusOr<int>(42);
+    });
+    REQUIRE(result.ok());
+    REQUIRE(result.value() == 42);
+    REQUIRE(inherited.CpuUsed() == zeta::Duration());
+}
+
+TEST_CASE("RequestRetry: exception exits record CPU and preserve the exception",
+          "[service][retry][budget]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget budget;
+    zeta::RequestRetry retry(zeta::RequestContext().WithBudget(&budget), ImmediateRetries());
+    REQUIRE_THROWS_AS(retry.Run([](const zeta::RequestContext&) -> zeta::Status {
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+        throw std::runtime_error("backend exception");
+    }), std::runtime_error);
+    REQUIRE(budget.CpuUsed() >= zeta::Duration::Milliseconds(2));
+    const auto used = budget.CpuUsed();
+    REQUIRE(retry.Run([](const zeta::RequestContext&) {
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+        return zeta::OkStatus();
+    }).ok());
+    REQUIRE(budget.CpuUsed() >= used + zeta::Duration::Milliseconds(2));
+}
+
+TEST_CASE("RequestCall: nested shared budgets charge CPU intervals once",
+          "[service][request_call][budget]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget budget;
+    zeta::ResourceBudget other;
+    zeta::RequestCall outer(zeta::RequestContext().WithBudget(&budget), ImmediateRetries());
+    const auto start = zeta::ThreadCpuClock::Now();
+    const auto result = outer.Run([&](const zeta::RequestContext& ctx) {
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+        // A different budget between two scopes for the original budget must
+        // not cause the outer scope to charge the inner CPU interval again.
+        zeta::RequestCall middle(ctx, ImmediateRetries(), nullptr, nullptr, {}, &other);
+        return middle.Run([&](const zeta::RequestContext&) {
+            zeta::RequestCall inner(ctx.Child(), ImmediateRetries());
+            return inner.Run([](const zeta::RequestContext&) {
+                ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+                return zeta::OkStatus();
+            });
+        });
+    });
+    const auto end = zeta::ThreadCpuClock::Now();
+    REQUIRE(result.ok());
+    REQUIRE(start.has_value());
+    REQUIRE(end.has_value());
+    REQUIRE(budget.CpuUsed() >= zeta::Duration::Milliseconds(4));
+    REQUIRE(budget.CpuUsed() <= *end - *start);
+    REQUIRE(other.CpuUsed() >= zeta::Duration::Milliseconds(2));
+}
+
+TEST_CASE("RequestRetry: nested admission checkpoints the outer CPU usage",
+          "[service][retry][budget]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget::Limits limits;
+    limits.cpu_time = zeta::Duration::Milliseconds(1);
+    zeta::ResourceBudget budget(limits);
+    zeta::RequestRetry outer(zeta::RequestContext().WithBudget(&budget), ImmediateRetries());
+    int inner_attempts = 0;
+    const auto result = outer.Run([&](const zeta::RequestContext& ctx) {
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+        zeta::RequestRetry inner(ctx.Child(), ImmediateRetries());
+        return inner.Run([&](const zeta::RequestContext&) {
+            ++inner_attempts;
+            return zeta::OkStatus();
+        });
+    });
+    REQUIRE(result.code() == zeta::StatusCode::kResourceExhausted);
+    REQUIRE(inner_attempts == 0);
+}
+
+TEST_CASE("RequestCall: nested exhausted budgets reject before bulkhead waits",
+          "[service][request_call][budget]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget::Limits limits;
+    limits.cpu_time = zeta::Duration::Milliseconds(1);
+    zeta::ResourceBudget budget(limits);
+    zeta::Bulkhead bulkhead(1);
+    auto occupied = bulkhead.TryAcquire();
+    REQUIRE(occupied.has_value());
+    zeta::RequestCall outer(zeta::RequestContext::WithTimeout(
+        zeta::Duration::Seconds(2), {}, &budget), ImmediateRetries());
+    int inner_attempts = 0;
+    const auto result = outer.Run([&](const zeta::RequestContext& ctx) {
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+        zeta::RequestCall inner(ctx.Child(), ImmediateRetries(), nullptr, &bulkhead);
+        const auto inner_result = inner.Run([&](const zeta::RequestContext&) {
+            ++inner_attempts;
+            return zeta::OkStatus();
+        });
+        // Inspect the nested result before the outer scope can mask it with
+        // its own exhausted-budget result.
+        REQUIRE(inner_result.code() == zeta::StatusCode::kResourceExhausted);
+        REQUIRE_FALSE(ctx.IsExpired());
+        return inner_result;
+    });
+    REQUIRE(result.code() == zeta::StatusCode::kResourceExhausted);
+    REQUIRE(inner_attempts == 0);
 }

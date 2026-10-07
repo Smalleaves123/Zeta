@@ -1,4 +1,5 @@
 #include "zeta/time/clock.h"
+#include "zeta/time/thread_cpu_clock.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -7,6 +8,34 @@
 #include <thread>
 
 using namespace zeta;
+
+TEST_CASE("thread_cpu_clock: measures work and excludes sleep", "[clock][cpu]") {
+    const auto start = ThreadCpuClock::Now();
+    if (!start.has_value()) SKIP("Thread CPU clock is unavailable");
+    REQUIRE(*start >= Duration());
+    std::atomic<unsigned> work{0};
+    auto end = start;
+    const auto deadline = Clock::Now() + Duration::Seconds(5).ToNanoseconds();
+    do {
+        for (unsigned i = 0; i < 1000; ++i) {
+            work.fetch_add(i, std::memory_order_relaxed);
+        }
+        end = ThreadCpuClock::Now();
+        REQUIRE(end.has_value());
+        REQUIRE(Clock::Now() < deadline);
+    } while (*end - *start < Duration::Milliseconds(2));
+    REQUIRE(*end >= *start);
+
+    const auto wall_start = Clock::Now();
+    const auto sleep_start = ThreadCpuClock::Now();
+    Clock::SleepFor(Duration::Milliseconds(50));
+    const auto sleep_end = ThreadCpuClock::Now();
+    REQUIRE(sleep_start.has_value());
+    REQUIRE(sleep_end.has_value());
+    const auto wall_elapsed = Clock::Between(wall_start, Clock::Now());
+    REQUIRE(*sleep_end >= *sleep_start);
+    REQUIRE(*sleep_end - *sleep_start < wall_elapsed / 2);
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // Clock (monotonic)

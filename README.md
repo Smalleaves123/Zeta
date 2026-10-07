@@ -987,6 +987,29 @@ auto result = call.Run([](const zeta::RequestContext& ctx) {
 });
 ```
 
+Attach a `ResourceBudget` to the context to share CPU accounting across retries
+and child calls:
+
+```cpp
+zeta::ResourceBudget budget({.cpu_time = zeta::Duration::Milliseconds(20)});
+zeta::RequestCall call(context.WithBudget(&budget), policy);
+```
+
+`RequestRetry` and `RequestCall` measure the calling thread's CPU time for each
+synchronous operation. Sleep, I/O waits, and retry backoff do not consume the
+CPU limit. Exception exits are charged while preserving the original exception;
+nested calls sharing a budget charge each CPU interval once. An explicit budget
+argument also replaces the budget in the context passed to the operation and
+its children. `RequestContext::Check()` reports exhausted CPU budgets after
+cancellation and deadline checks; a zero limit rejects work before admission.
+
+Enforcement is cooperative at operation boundaries: it cannot interrupt an
+operation, and work on other threads needs its own budgeted call boundary.
+Budgets are borrowed and must outlive all calls and contexts. Reaching a finite
+CPU limit exhausts it. `ThreadCpuClock::Now()` returns `nullopt` if the platform
+does not support thread CPU time or an OS read fails; budgeted calls report
+`Unavailable` rather than substituting wall time or process CPU time.
+
 ---
 
 ## Design Principles

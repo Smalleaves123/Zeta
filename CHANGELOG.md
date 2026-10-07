@@ -34,6 +34,10 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- Request CPU budgets now measure thread CPU time rather than wall time,
+  charge exception exits, and avoid duplicate charges for nested calls.
+  Explicit budget overrides propagate to operation contexts and children;
+  zero and exhausted limits reject admission through `RequestContext::Check()`.
 - `ByteBuffer` now uses `BudgetAllocator` to reserve actual allocation bytes
   before allocation, including copies, alias snapshots, and the peak storage
   during growth. Appends with available tail space preserve the readable address.

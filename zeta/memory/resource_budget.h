@@ -64,23 +64,23 @@ public:
         queue_used_ = items >= queue_used_ ? 0 : queue_used_ - items;
     }
 
-    /// Records elapsed execution time and returns whether the CPU budget is
-    /// still within its limit. Negative durations are ignored.
+    /// Records consumed CPU time and returns whether any CPU budget remains.
+    /// Negative durations are ignored. Reaching a finite limit exhausts it.
     [[nodiscard]] bool RecordCpu(Duration elapsed) noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (elapsed <= Duration()) return cpu_used_ <= limits_.cpu_time;
+        if (elapsed <= Duration()) return CpuAvailable();
         const auto current = cpu_used_.ToNanoseconds();
         const auto delta = elapsed.ToNanoseconds();
         const auto maximum = std::numeric_limits<int64_t>::max();
         const auto remaining = maximum - current;
         cpu_used_ = Duration::FromRaw(
             delta > remaining ? maximum : current + delta);
-        return cpu_used_ <= limits_.cpu_time;
+        return CpuAvailable();
     }
 
     [[nodiscard]] bool CpuExceeded() const noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
-        return cpu_used_ > limits_.cpu_time;
+        return !CpuAvailable();
     }
 
     void ResetCpu() noexcept {
@@ -115,6 +115,7 @@ public:
 
     [[nodiscard]] Duration CpuRemaining() const noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (limits_.cpu_time == Duration::Infinite()) return Duration::Infinite();
         if (cpu_used_ >= limits_.cpu_time) return Duration();
         return limits_.cpu_time - cpu_used_;
     }
@@ -125,6 +126,13 @@ public:
     }
 
 private:
+    // Called only with mutex_ held. Infinite budgets remain available even
+    // when the accumulated counter saturates.
+    [[nodiscard]] bool CpuAvailable() const noexcept {
+        return limits_.cpu_time == Duration::Infinite() ||
+               cpu_used_ < limits_.cpu_time;
+    }
+
     mutable std::mutex mutex_;
     Limits limits_;
     std::size_t memory_used_ = 0;

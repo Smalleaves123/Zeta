@@ -6,6 +6,7 @@ zeta_module(time HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/periodic_timer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/retry.h
     ${CMAKE_CURRENT_SOURCE_DIR}/stopwatch.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/thread_cpu_clock.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timestamp.h
     ${CMAKE_CURRENT_SOURCE_DIR}/civil_time.h
     ${CMAKE_CURRENT_SOURCE_DIR}/time_zone.h
