@@ -215,8 +215,10 @@ jobs:
         run: >
           cmake --build --preset bench-smoke --parallel 4
           --target flat_hash_map_bench container_memory_bench concurrency_bench
+          cache_bench
       - name: Run benchmark smoke tests
         run: |
           ./build/bench-smoke/benchmarks/flat_hash_map_bench --benchmark_min_time=0.001s
           ./build/bench-smoke/benchmarks/container_memory_bench --benchmark_min_time=0.001s
           ./build/bench-smoke/benchmarks/concurrency_bench --benchmark_min_time=0.001s
+          ./build/bench-smoke/benchmarks/cache_bench --benchmark_min_time=0.001s

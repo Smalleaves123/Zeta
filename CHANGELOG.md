@@ -40,6 +40,9 @@ All notable changes to Zeta are documented here.
   cancellation registrations for generic asynchronous components.
 - Future completion, continuation dispatch, and cancellation registration now
   synchronize concurrent completion/cancellation/reset races.
+- LFU frequency updates now splice existing list nodes between buckets, avoiding
+  a list-node allocation on every cache hit. Minimum-frequency updates on hits
+  no longer scan the frequency buckets.
 - `ObjectPool` reuses active-set tracking nodes across create/destroy cycles,
   reducing steady-state bookkeeping allocations without changing its API.
 - `ByteBuffer` append now reuses available tail capacity before compacting a
@@ -55,6 +58,8 @@ All notable changes to Zeta are documented here.
   and `AsyncQueue` operation sequences.
 - Added a benchmark smoke CI job for hash, container/memory, and concurrency
   hot paths.
+- Added LRU/LFU cache benchmarks for hot-key hits and insertion/eviction churn,
+  including cache benchmark smoke coverage in CI.
 - Fixed built-in `Int128::Abs()` truncation for values with non-zero high bits
   and removed signed-overflow undefined behavior from fixed-width arithmetic.
 - Cancellation registrations now unlink callback nodes in constant time instead

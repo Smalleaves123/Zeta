@@ -1036,6 +1036,20 @@ contention, blocking channel send/receive and close/drain behavior, plus
 `AsyncQueue` pending receives, cancellation, waiter cancellation batches, and
 bounded/unbounded buffering.
 
+Cache baselines can be built and run with:
+
+```bash
+cmake --build build-bench --target cache_bench
+./build-bench/benchmarks/cache_bench --benchmark_min_time=0.01s
+```
+
+`cache_bench` measures LRU/LFU hot-key hits and insertion/eviction churn at
+capacities 16, 128, and 1024. Each cache is populated before timing starts;
+each churn iteration inserts eight times the cache capacity in new keys into
+the full cache. Initialization and destruction are excluded from the timing.
+LFU hits reuse list nodes, but creating a new frequency bucket may still
+allocate. The results expose the remaining cost of frequency updates.
+
 | Benchmark | `std::vector` | `zeta::InlinedVector<T,8>` | Benefit |
 |-----------|:---:|:---:|:---:|
 | Create 1M (size ≤ 3) | 1M allocs | **0 allocs** | No heap |
