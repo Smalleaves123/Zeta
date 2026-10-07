@@ -109,37 +109,30 @@ private:
                 ? old_frequency
                 : old_frequency + 1;
 
-        // Insert the new list node first. If allocation fails, the entry is
-        // still linked into its old bucket and the cache remains valid.
-        auto [new_bucket_it, inserted] = buckets_.try_emplace(new_frequency);
-        try {
-            new_bucket_it->second.push_front(&it->first);
-        } catch (...) {
-            if (inserted && new_bucket_it->second.empty()) {
-                buckets_.erase(new_bucket_it);
-            }
-            throw;
-        }
-
-        const auto new_position = new_bucket_it->second.begin();
+        // Create the destination bucket before moving the existing list node.
+        // Splicing reuses the list node; creating a frequency bucket may still
+        // allocate. Hash lookups keep the hit path O(1) on average.
+        auto new_bucket_it = buckets_.try_emplace(new_frequency).first;
         const auto old_position = it->second.position;
+        auto& new_bucket = new_bucket_it->second;
         if (old_frequency == new_frequency) {
-            new_bucket_it->second.erase(old_position);
+            new_bucket.splice(new_bucket.begin(), new_bucket, old_position);
         } else {
             auto old_bucket_it = buckets_.find(old_frequency);
-            old_bucket_it->second.erase(old_position);
+            new_bucket.splice(new_bucket.begin(), old_bucket_it->second,
+                              old_position);
             if (old_bucket_it->second.empty()) {
                 buckets_.erase(old_bucket_it);
+                if (old_frequency == min_frequency_) {
+                    // Frequencies increase by one, and the destination bucket
+                    // is non-empty, so no scan of the other buckets is needed.
+                    min_frequency_ = new_frequency;
+                }
             }
         }
 
         it->second.frequency = new_frequency;
-        it->second.position = new_position;
-        if (old_frequency == min_frequency_ && old_frequency != new_frequency &&
-            buckets_.find(old_frequency) == buckets_.end()) {
-            RecomputeMinFrequency();
-        }
-        if (new_frequency < min_frequency_) min_frequency_ = new_frequency;
+        it->second.position = new_bucket.begin();
     }
 
     void RemoveFromBucket(typename Map::iterator it) {
