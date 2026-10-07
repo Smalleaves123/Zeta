@@ -14,6 +14,7 @@
 #include <zeta/futures/async_queue.h>
 #include <zeta/futures/coroutine.h>
 #include <zeta/futures/executor.h>
+#include <zeta/futures/task_group.h>
 #include <zeta/functional/pipe.h>
 #include <zeta/log/formatters.h>
 #include <zeta/metrics/metrics.h>
@@ -24,6 +25,7 @@
 #include <zeta/random/random.h>
 #include <zeta/status/status_chain.h>
 #include <zeta/service/propagation.h>
+#include <zeta/service/request_task_group.h>
 #include <zeta/strings/str_cat.h>
 #include <zeta/synchronization/channel.h>
 #include <zeta/synchronization/bounded_queue.h>
@@ -106,6 +108,22 @@ int main() {
     }
     zeta::InlineExecutor executor;
     executor.Add([] {});
+    zeta::ResourceBudget task_budget({.queue_items = 1});
+    zeta::TaskGroup tasks(executor, &task_budget);
+    if (!tasks.SpawnStatus([](zeta::CancellationToken) {
+            return zeta::OkStatus();
+        }).ok() || !tasks.Wait().ok() || task_budget.QueueUsed() != 0) {
+        return 1;
+    }
+    zeta::RequestTaskGroup request_tasks(
+        executor, zeta::RequestContext().WithBudget(&task_budget));
+    bool request_task_ran = false;
+    if (!request_tasks.Spawn([&](const zeta::RequestContext& context) {
+            request_task_ran = context.budget() == &task_budget;
+        }).ok() || !request_tasks.Wait().ok() || !request_task_ran ||
+        task_budget.QueueUsed() != 0) {
+        return 1;
+    }
     zeta::AsyncQueue<int> async_queue;
     if (!async_queue.Send(7).ok() ||
         std::move(async_queue.Receive()).Get().value_or(0) != 7) {

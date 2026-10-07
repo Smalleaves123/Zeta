@@ -20,7 +20,7 @@ public:
     using Task = std::function<void(const RequestContext&)>;
 
     RequestTaskGroup(Executor& executor, RequestContext context)
-        : context_(std::move(context)), group_(executor) {}
+        : context_(std::move(context)), group_(executor, context_.budget()) {}
 
     RequestTaskGroup(const RequestTaskGroup&) = delete;
     RequestTaskGroup& operator=(const RequestTaskGroup&) = delete;
@@ -36,17 +36,19 @@ public:
         if (!request_status.ok()) return request_status;
 
         auto context = context_;
-        return group_.Spawn(
+        return group_.SpawnStatus(
             [context = std::move(context), task = std::move(task)](
-                CancellationToken group_token) mutable {
+                CancellationToken group_token) mutable -> Status {
                 CancellationSource combined;
                 auto request_link = combined.Link(context.cancellation());
                 auto group_link = combined.Link(group_token);
                 RequestContext task_context =
                     context.WithCancellation(combined.GetToken());
                 RequestContextScope scope(task_context);
-                if (!task_context.Check().ok()) return;
+                const Status task_status = task_context.Check();
+                if (!task_status.ok()) return task_status;
                 task(task_context);
+                return OkStatus();
             });
     }
 

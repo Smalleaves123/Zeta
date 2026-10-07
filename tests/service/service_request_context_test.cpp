@@ -9,6 +9,7 @@
 #include "zeta/futures/future.h"
 #include "zeta/log/formatters.h"
 #include "zeta/memory/resource_budget.h"
+#include "tests/support/manual_executor.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -400,6 +401,113 @@ TEST_CASE("RequestTaskGroup: expired requests do not start tasks",
     REQUIRE(status.code() == zeta::StatusCode::kDeadlineExceeded);
     REQUIRE_FALSE(started);
     REQUIRE(group.Wait().ok());
+}
+
+TEST_CASE("RequestTaskGroup: queued cancellation retains quota until dequeue",
+          "[service][task_group][budget][cancellation]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget budget({.queue_items = 1});
+    zeta::CancellationSource cancellation;
+    const auto context = zeta::RequestContext::WithDeadline(
+        zeta::Deadline::Never(), cancellation.GetToken(), &budget);
+    zeta_test::ManualExecutor executor;
+    zeta::RequestTaskGroup group(executor, context);
+    bool ran = false;
+    REQUIRE(group.Spawn([&](const zeta::RequestContext&) { ran = true; }).ok());
+    REQUIRE(budget.QueueUsed() == 1);
+    REQUIRE(cancellation.RequestCancellation());
+    REQUIRE(budget.QueueUsed() == 1);
+    executor.RunAll();
+    REQUIRE_FALSE(ran);
+    REQUIRE(budget.QueueUsed() == 0);
+    REQUIRE(group.Wait().code() == zeta::StatusCode::kCancelled);
+}
+
+TEST_CASE("RequestTaskGroup: queued CPU exhaustion reports its original status",
+          "[service][task_group][budget][cpu]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget budget({.queue_items = 1,
+                               .cpu_time = zeta::Duration::Milliseconds(1)});
+    zeta_test::ManualExecutor executor;
+    zeta::RequestTaskGroup group(executor, zeta::RequestContext().WithBudget(&budget));
+    bool ran = false;
+    REQUIRE(group.Spawn([&](const zeta::RequestContext&) { ran = true; }).ok());
+    REQUIRE_FALSE(budget.RecordCpu(zeta::Duration::Milliseconds(1)));
+    executor.RunAll();
+    REQUIRE_FALSE(ran);
+    REQUIRE(budget.QueueUsed() == 0);
+    REQUIRE(group.Wait().code() == zeta::StatusCode::kResourceExhausted);
+}
+
+TEST_CASE("RequestTaskGroup: CPU charges finish before Wait and stop queued peers",
+          "[service][task_group][budget][cpu]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget budget({.cpu_time = zeta::Duration::Milliseconds(1)});
+    zeta_test::ManualExecutor executor;
+    zeta::RequestTaskGroup group(executor, zeta::RequestContext().WithBudget(&budget));
+    int calls = 0;
+    REQUIRE(group.Spawn([&](const zeta::RequestContext& ctx) {
+        REQUIRE(ctx.budget() == &budget);
+        ++calls;
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+    }).ok());
+    REQUIRE(group.Spawn([&](const zeta::RequestContext&) { ++calls; }).ok());
+    executor.RunAll();
+    REQUIRE(group.Wait().code() == zeta::StatusCode::kResourceExhausted);
+    REQUIRE(calls == 1);
+    REQUIRE(budget.CpuUsed() >= zeta::Duration::Milliseconds(2));
+    REQUIRE(budget.QueueUsed() == 0);
+}
+
+TEST_CASE("RequestTaskGroup: exceptions charge CPU and release queued quota",
+          "[service][task_group][budget][exception]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget budget({.queue_items = 1});
+    zeta::InlineExecutor executor;
+    zeta::RequestTaskGroup group(executor, zeta::RequestContext().WithBudget(&budget));
+    REQUIRE(group.Spawn([](const zeta::RequestContext&) {
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+        throw std::runtime_error("task exception");
+    }).ok());
+    REQUIRE(group.Wait().code() == zeta::StatusCode::kInternal);
+    REQUIRE(budget.CpuUsed() >= zeta::Duration::Milliseconds(2));
+    REQUIRE(budget.QueueUsed() == 0);
+}
+
+TEST_CASE("RequestTaskGroup: nested request calls share CPU accounting",
+          "[service][task_group][budget][cpu]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget budget;
+    zeta::InlineExecutor executor;
+    zeta::RequestTaskGroup group(executor, zeta::RequestContext().WithBudget(&budget));
+    const auto start = zeta::ThreadCpuClock::Now();
+    REQUIRE(group.Spawn([](const zeta::RequestContext& ctx) {
+        ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+        zeta::RequestCall call(ctx.Child(), ImmediateRetries());
+        REQUIRE(call.Run([](const zeta::RequestContext&) {
+            ConsumeThreadCpu(zeta::Duration::Milliseconds(2));
+            return zeta::OkStatus();
+        }).ok());
+    }).ok());
+    REQUIRE(group.Wait().ok());
+    const auto end = zeta::ThreadCpuClock::Now();
+    REQUIRE(start.has_value());
+    REQUIRE(end.has_value());
+    REQUIRE(budget.CpuUsed() >= zeta::Duration::Milliseconds(4));
+    REQUIRE(budget.CpuUsed() <= *end - *start);
+}
+
+TEST_CASE("RequestTaskGroup: sleeping tasks do not consume wall time as CPU",
+          "[service][task_group][budget][cpu]") {
+    if (!zeta::ThreadCpuClock::Now()) SKIP("Thread CPU clock is unavailable");
+    zeta::ResourceBudget budget({.cpu_time = zeta::Duration::Milliseconds(10)});
+    zeta::InlineExecutor executor;
+    zeta::RequestTaskGroup group(executor, zeta::RequestContext().WithBudget(&budget));
+    REQUIRE(group.Spawn([](const zeta::RequestContext&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }).ok());
+    REQUIRE(group.Wait().ok());
+    REQUIRE_FALSE(budget.CpuExceeded());
 }
 
 TEST_CASE("RequestRetry: retries transient failures until success",

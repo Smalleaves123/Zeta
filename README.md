@@ -837,6 +837,21 @@ deterministic execution or `ThreadPoolExecutor` for basic background work.
 `TaskGroup` adds structured cancellation and joining; task exceptions are
 reported by `Wait()` and trigger group cancellation.
 
+`TaskGroup(executor, &budget)` limits queued tasks through a shared
+`ResourceBudget` and records each task's thread CPU time. A task reserves one
+`queue_items` slot on admission and releases it when execution starts or the
+executor discards it. Running tasks no longer occupy a queue slot; cancelling
+a queued task keeps its charge until it is dequeued or discarded. A rejected
+admission returns `ResourceExhausted` without cancelling accepted tasks.
+
+Use `SpawnStatus()` for a callback returning `Status`: its first error is
+reported by `Wait()` and cancels peers. An executor that discards an accepted
+task produces `Cancelled` instead of leaving `Wait()` blocked. CPU charges and
+captured-resource destruction complete before `Wait()` returns. The budget
+must outlive the group; CPU limits apply cooperatively at task boundaries.
+The group does not charge its scheduling metadata or callable allocations to
+`memory_bytes`; use budgeted buffers, pools, or allocators for captured data.
+
 `AsyncQueue<T>` connects producers and consumers through `Future<T>`:
 
 ```cpp
@@ -967,6 +982,13 @@ tasks.Spawn([](const zeta::RequestContext& task_context) {
     // Child work observes request and group cancellation.
 });
 ```
+
+It automatically uses the context's budget for queued-task admission and CPU
+accounting. Requests cancelled or expired while queued skip their callback and
+report that status through `Wait()`. Task CPU time is recorded even on exception
+exits, and nested `RequestCall`/`RequestRetry` operations sharing the budget
+charge each CPU interval once. `PendingTasks()` includes queued and running
+tasks, while the queue budget counts only tasks awaiting execution.
 
 `RequestRetry` applies a `RetryPolicy` without losing request cancellation or
 deadline state. Its default predicate retries transient

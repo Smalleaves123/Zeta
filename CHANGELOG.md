@@ -34,6 +34,11 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- `TaskGroup` now accepts a shared queue/CPU budget; `RequestTaskGroup` uses
+  its context's budget automatically. Queued tasks release quota at execution
+  or discard, and CPU charges and captured-resource cleanup finish before
+  `Wait()`. `SpawnStatus()` preserves task errors, discarded tasks report
+  cancellation, and queued request cancellation/expiry is reported by `Wait()`.
 - `BoundedQueue`, `Channel`, and `AsyncQueue` now charge deque storage against
   memory budgets and roll back queue slots on failed enqueues. `AsyncQueue`
   also charges its state and waiter storage, bounds pending receivers through
