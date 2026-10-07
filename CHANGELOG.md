@@ -34,6 +34,9 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- `ByteBuffer` now uses `BudgetAllocator` to reserve actual allocation bytes
+  before allocation, including copies, alias snapshots, and the peak storage
+  during growth. Appends with available tail space preserve the readable address.
 - Removed the application-service dependency from `zeta::log`; request-context
   enrichment now lives in an optional service-side adapter.
 - `CancellationToken` remains usable without Future and now supports

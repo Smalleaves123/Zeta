@@ -36,7 +36,7 @@ public:
     ResourceBudget(const ResourceBudget&) = delete;
     ResourceBudget& operator=(const ResourceBudget&) = delete;
 
-    [[nodiscard]] Status TryReserveMemory(std::size_t bytes) noexcept {
+    [[nodiscard]] Status TryReserveMemory(std::size_t bytes) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (bytes > limits_.memory_bytes - memory_used_) {
             return ResourceExhaustedError("memory budget exceeded");
@@ -50,7 +50,7 @@ public:
         memory_used_ = bytes >= memory_used_ ? 0 : memory_used_ - bytes;
     }
 
-    [[nodiscard]] Status TryReserveQueue(std::size_t items = 1) noexcept {
+    [[nodiscard]] Status TryReserveQueue(std::size_t items = 1) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (items > limits_.queue_items - queue_used_) {
             return ResourceExhaustedError("queue budget exceeded");

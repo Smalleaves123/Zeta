@@ -1,4 +1,5 @@
 #include "zeta/memory/memory_pool.h"
+#include "zeta/memory/budget_allocator.h"
 #include "zeta/memory/object_pool.h"
 #include "zeta/memory/resource_budget.h"
 
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -68,6 +70,37 @@ TEST_CASE("ResourceBudget: tracks memory and CPU without overflow",
     REQUIRE(budget.CpuExceeded());
     budget.ResetCpu();
     REQUIRE(budget.CpuUsed() == zeta::Duration());
+}
+
+TEST_CASE("BudgetAllocator: vector ownership transfers across budgets",
+          "[memory][budget][allocator]") {
+    struct alignas(64) Value { int number = 7; };
+    zeta::ResourceBudget first_budget({sizeof(Value) * 8});
+    zeta::ResourceBudget second_budget({sizeof(Value) * 4});
+    using Values = std::vector<Value, zeta::BudgetAllocator<Value>>;
+    {
+        Values first{zeta::BudgetAllocator<Value>(&first_budget)};
+        first.resize(2);
+        REQUIRE(reinterpret_cast<std::uintptr_t>(first.data()) % alignof(Value) == 0);
+        REQUIRE(first_budget.MemoryUsed() == first.capacity() * sizeof(Value));
+        Values copy(first);
+        REQUIRE(first_budget.MemoryUsed() ==
+                (first.capacity() + copy.capacity()) * sizeof(Value));
+        Values second{zeta::BudgetAllocator<Value>(&second_budget)};
+        second.resize(1);
+        second = std::move(copy);
+        REQUIRE(second_budget.MemoryUsed() == 0);
+        REQUIRE(second.get_allocator().budget() == &first_budget);
+        REQUIRE(second[0].number == 7);
+    }
+    REQUIRE(first_budget.MemoryUsed() == 0);
+    REQUIRE(second_budget.MemoryUsed() == 0);
+
+    zeta::BudgetAllocator<Value> allocator(&first_budget);
+    REQUIRE_THROWS_AS((void)allocator.allocate(
+        std::numeric_limits<std::size_t>::max() / sizeof(Value) + 1),
+        std::bad_array_new_length);
+    REQUIRE(first_budget.MemoryUsed() == 0);
 }
 
 TEST_CASE("MemoryPool: budget accounts chunks and releases on clear",

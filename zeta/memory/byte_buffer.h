@@ -4,14 +4,14 @@
 /// @file   memory/byte_buffer.h
 /// @brief  Owning byte storage with prefix consumption.
 
-#include "zeta/memory/resource_budget.h"
+#include "zeta/memory/budget_allocator.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <functional>
-#include <limits>
 #include <new>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -66,29 +66,22 @@ private:
 };
 
 class ByteBuffer {
+    using Storage = std::vector<std::byte, BudgetAllocator<std::byte>>;
+
 public:
     using value_type = std::byte;
 
     ByteBuffer() = default;
 
     explicit ByteBuffer(ResourceBudget* budget) noexcept
-        : budget_(budget) {}
+        : storage_(BudgetAllocator<std::byte>(budget)) {}
 
     explicit ByteBuffer(std::size_t capacity, ResourceBudget* budget = nullptr)
-        : budget_(budget) {
+        : storage_(BudgetAllocator<std::byte>(budget)) {
         Reserve(capacity);
     }
 
-    ByteBuffer(const ByteBuffer& other)
-        : storage_(other.storage_)
-        , read_offset_(other.read_offset_)
-        , budget_(other.budget_) {
-        if (budget_ != nullptr && other.budget_bytes_ != 0) {
-            const Status status = budget_->TryReserveMemory(other.budget_bytes_);
-            if (!status.ok()) throw std::bad_alloc();
-            budget_bytes_ = other.budget_bytes_;
-        }
-    }
+    ByteBuffer(const ByteBuffer& other) = default;
 
     ByteBuffer& operator=(const ByteBuffer& other) {
         if (this == &other) return *this;
@@ -99,30 +92,19 @@ public:
 
     ByteBuffer(ByteBuffer&& other) noexcept
         : storage_(std::move(other.storage_))
-        , read_offset_(other.read_offset_)
-        , budget_(other.budget_)
-        , budget_bytes_(other.budget_bytes_) {
-        other.read_offset_ = 0;
-        other.budget_ = nullptr;
-        other.budget_bytes_ = 0;
+        , read_offset_(std::exchange(other.read_offset_, 0)) {
+        other.storage_.clear();
     }
 
     ByteBuffer& operator=(ByteBuffer&& other) noexcept {
         if (this == &other) return *this;
-        ReleaseBudget();
         storage_ = std::move(other.storage_);
-        read_offset_ = other.read_offset_;
-        budget_ = other.budget_;
-        budget_bytes_ = other.budget_bytes_;
-        other.read_offset_ = 0;
-        other.budget_ = nullptr;
-        other.budget_bytes_ = 0;
+        read_offset_ = std::exchange(other.read_offset_, 0);
+        other.storage_.clear();
         return *this;
     }
 
-    ~ByteBuffer() {
-        ReleaseBudget();
-    }
+    ~ByteBuffer() = default;
 
     void Append(std::span<const std::byte> bytes) {
         const Status status = TryAppend(bytes);
@@ -131,12 +113,16 @@ public:
 
     [[nodiscard]] Status TryAppend(std::span<const std::byte> bytes) {
         if (bytes.empty()) return OkStatus();
+        if (bytes.size() > storage_.max_size() - Size()) {
+            return ResourceExhaustedError("byte buffer size overflow");
+        }
         // A view returned by ReadableBytes() may alias storage_.  Copy aliased
         // input before compaction or vector growth invalidates that view, and
         // before vector::insert sees iterators from the destination vector.
         if (AliasesStorage(bytes)) {
             try {
-                const std::vector<std::byte> copy(bytes.begin(), bytes.end());
+                const Storage copy(bytes.begin(), bytes.end(),
+                                   storage_.get_allocator());
                 return TryAppend(std::span<const std::byte>(copy.data(), copy.size()));
             } catch (const std::bad_alloc&) {
                 return ResourceExhaustedError("byte buffer append allocation failed");
@@ -147,16 +133,12 @@ public:
         // grow the vector; this avoids repeatedly moving a large readable
         // suffix in receive/consume loops.
         if (bytes.size() > storage_.capacity() - storage_.size()) Compact();
-        if (bytes.size() > std::numeric_limits<std::size_t>::max() -
-                               storage_.size()) {
-            return ResourceExhaustedError("byte buffer size overflow");
-        }
-        const Status capacity_status = TryReserve(storage_.size() + bytes.size());
-        if (!capacity_status.ok()) return capacity_status;
         try {
             storage_.insert(storage_.end(), bytes.begin(), bytes.end());
         } catch (const std::bad_alloc&) {
             return ResourceExhaustedError("byte buffer append allocation failed");
+        } catch (const std::length_error&) {
+            return ResourceExhaustedError("byte buffer size overflow");
         }
         return OkStatus();
     }
@@ -209,37 +191,17 @@ public:
     }
 
     [[nodiscard]] Status TryReserve(std::size_t capacity) {
+        if (capacity > storage_.max_size()) {
+            return ResourceExhaustedError("byte buffer capacity overflow");
+        }
         Compact();
-        if (budget_ == nullptr) {
-            try {
-                storage_.reserve(capacity);
-            } catch (const std::bad_alloc&) {
-                return ResourceExhaustedError("byte buffer reserve allocation failed");
-            } catch (...) {
-                return InternalError("byte buffer reserve failed");
-            }
-            return OkStatus();
-        }
-        if (capacity <= budget_bytes_ && capacity <= storage_.capacity()) {
-            return OkStatus();
-        }
-
-        std::size_t delta = 0;
-        if (capacity > budget_bytes_) delta = capacity - budget_bytes_;
-        if (budget_ != nullptr && delta != 0) {
-            const Status status = budget_->TryReserveMemory(delta);
-            if (!status.ok()) return status;
-        }
         try {
-            if (capacity > storage_.capacity()) storage_.reserve(capacity);
+            storage_.reserve(capacity);
         } catch (const std::bad_alloc&) {
-            if (budget_ != nullptr && delta != 0) budget_->ReleaseMemory(delta);
             return ResourceExhaustedError("byte buffer reserve allocation failed");
-        } catch (...) {
-            if (budget_ != nullptr && delta != 0) budget_->ReleaseMemory(delta);
-            return InternalError("byte buffer reserve failed");
+        } catch (const std::length_error&) {
+            return ResourceExhaustedError("byte buffer capacity overflow");
         }
-        budget_bytes_ += delta;
         return OkStatus();
     }
 
@@ -248,26 +210,17 @@ public:
     }
 
     [[nodiscard]] std::size_t ReservedMemory() const noexcept {
-        return budget_bytes_;
+        return budget() != nullptr ? storage_.capacity() : 0;
     }
 
     [[nodiscard]] ResourceBudget* budget() const noexcept {
-        return budget_;
+        return storage_.get_allocator().budget();
     }
 
 private:
-    void ReleaseBudget() noexcept {
-        if (budget_ != nullptr && budget_bytes_ != 0) {
-            budget_->ReleaseMemory(budget_bytes_);
-        }
-        budget_bytes_ = 0;
-    }
-
     void Swap(ByteBuffer& other) noexcept {
         storage_.swap(other.storage_);
         std::swap(read_offset_, other.read_offset_);
-        std::swap(budget_, other.budget_);
-        std::swap(budget_bytes_, other.budget_bytes_);
     }
 
     [[nodiscard]] bool AliasesStorage(
@@ -294,10 +247,8 @@ private:
         read_offset_ = 0;
     }
 
-    std::vector<std::byte> storage_;
+    Storage storage_;
     std::size_t read_offset_ = 0;
-    ResourceBudget* budget_ = nullptr;
-    std::size_t budget_bytes_ = 0;
 };
 
 } // namespace zeta

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <limits>
+#include <new>
 #include <string_view>
 
 TEST_CASE("ByteBuffer: appends text and binary data", "[memory][byte_buffer]") {
@@ -120,10 +122,73 @@ TEST_CASE("ByteBuffer: copies and moves budget ownership safely",
 
     {
         zeta::ByteBuffer copy(source);
-        REQUIRE(budget.MemoryUsed() == 16);
+        const auto used = source.Capacity() + copy.Capacity();
+        REQUIRE(budget.MemoryUsed() == used);
         zeta::ByteBuffer moved(std::move(copy));
-        REQUIRE(budget.MemoryUsed() == 16);
+        REQUIRE(budget.MemoryUsed() == used);
         REQUIRE(moved.ReadableView().AsStringView() == "payload");
     }
     REQUIRE(budget.MemoryUsed() == 8);
+}
+
+TEST_CASE("ByteBuffer: retains its readable address when tail capacity suffices",
+          "[memory][byte_buffer]") {
+    zeta::ByteBuffer buffer(32);
+    buffer.Append("abcdef");
+    REQUIRE(buffer.Consume(2));
+    const auto* readable = buffer.ReadableBytes().data();
+    buffer.Append("gh");
+    REQUIRE(buffer.ReadableBytes().data() == readable);
+    REQUIRE(buffer.ReadableView().AsStringView() == "cdefgh");
+}
+
+TEST_CASE("ByteBuffer: growth includes old and new allocations in its budget",
+          "[memory][byte_buffer][budget]") {
+    zeta::ResourceBudget budget({10});
+    zeta::ByteBuffer buffer(4, &budget);
+    buffer.Append("abcd");
+    REQUIRE(buffer.TryReserve(8).code() == zeta::StatusCode::kResourceExhausted);
+    REQUIRE(buffer.Capacity() == 4);
+    REQUIRE(budget.MemoryUsed() == buffer.Capacity());
+    REQUIRE(buffer.ReadableView().AsStringView() == "abcd");
+    REQUIRE(buffer.TryReserve(std::numeric_limits<std::size_t>::max()).code() ==
+            zeta::StatusCode::kResourceExhausted);
+    REQUIRE(budget.MemoryUsed() == 4);
+}
+
+TEST_CASE("ByteBuffer: alias snapshots also require memory budget",
+          "[memory][byte_buffer][budget]") {
+    zeta::ResourceBudget budget({4});
+    zeta::ByteBuffer buffer(4, &budget);
+    buffer.Append("abcd");
+    REQUIRE(buffer.Consume(2));
+    REQUIRE(buffer.TryAppend(buffer.ReadableBytes()).code() ==
+            zeta::StatusCode::kResourceExhausted);
+    REQUIRE(buffer.ReadableView().AsStringView() == "cd");
+    REQUIRE(budget.MemoryUsed() == 4);
+    REQUIRE(buffer.TryAppend("xy").ok());
+    REQUIRE(buffer.ReadableView().AsStringView() == "cdxy");
+    REQUIRE(budget.MemoryUsed() == 4);
+}
+
+TEST_CASE("ByteBuffer: failed copy assignment leaves both budgets intact",
+          "[memory][byte_buffer][budget]") {
+    zeta::ResourceBudget source_budget({8});
+    zeta::ResourceBudget target_budget({8});
+    zeta::ByteBuffer source(8, &source_budget);
+    source.Append("payload");
+    zeta::ByteBuffer target(4, &target_budget);
+    target.Append("data");
+    REQUIRE_THROWS_AS(target = source, std::bad_alloc);
+    REQUIRE(target.ReadableView().AsStringView() == "data");
+    REQUIRE(target.budget() == &target_budget);
+    REQUIRE(target_budget.MemoryUsed() == 4);
+    REQUIRE(source_budget.MemoryUsed() == 8);
+
+    target = std::move(source);
+    REQUIRE(target_budget.MemoryUsed() == 0);
+    REQUIRE(source_budget.MemoryUsed() == 8);
+    REQUIRE(target.budget() == &source_budget);
+    REQUIRE(target.ReadableView().AsStringView() == "payload");
+    REQUIRE(source.Empty());
 }

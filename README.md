@@ -448,6 +448,26 @@ Pool storage is released by the pool destructor. Outstanding objects must be
 destroyed before the pool is destroyed; `MemoryPool::Clear()` invalidates all
 outstanding raw blocks.
 
+`ResourceBudget` can be shared across buffers and pools to limit a request or
+tenant's memory. `ByteBuffer::TryAppend()` and `TryReserve()` return
+`ResourceExhausted` when allocation exceeds the budget. `BudgetAllocator<T>`
+also supports standard containers:
+
+```cpp
+#include <zeta/memory/budget_allocator.h>
+
+zeta::ResourceBudget budget({.memory_bytes = 1024 * 1024});
+std::vector<int, zeta::BudgetAllocator<int>> values{
+    zeta::BudgetAllocator<int>(&budget)};
+```
+
+The budget must outlive its containers. Accounting includes each live
+allocation: buffer growth temporarily charges both old and new storage, and
+alias appends charge their temporary snapshot. A growth request can therefore
+fail even if its final capacity fits the limit. `Clear()` retains buffer
+capacity and its charge; destruction releases it. Pool budgets count backing
+chunks rather than active objects or tracking metadata.
+
 ---
 
 ### 5. `zeta/memory/any_invocable.h`
