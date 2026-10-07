@@ -34,6 +34,13 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- `BoundedQueue`, `Channel`, and `AsyncQueue` now charge deque storage against
+  memory budgets and roll back queue slots on failed enqueues. `AsyncQueue`
+  also charges its state and waiter storage, bounds pending receivers through
+  the shared queue-item budget, and releases their quota on delivery, cancel,
+  or close. Buffered receives no longer allocate a waiter.
+- Failed blocking `Channel::Send()` operations now wake another waiting
+  sender instead of leaving available channel capacity unused.
 - Request CPU budgets now measure thread CPU time rather than wall time,
   charge exception exits, and avoid duplicate charges for nested calls.
   Explicit budget overrides propagate to operation contexts and children;

@@ -5,8 +5,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <exception>
 #include <limits>
 #include <stdexcept>
@@ -192,6 +194,192 @@ TEST_CASE("AsyncQueue: shares queue-item budget across producers",
     REQUIRE(budget.QueueUsed() == 0);
 }
 
+TEST_CASE("AsyncQueue: pending receivers share quota and release it on every exit",
+          "[futures][async_queue][budget]") {
+    zeta::ResourceBudget budget({.queue_items = 1});
+    {
+        zeta::AsyncQueue<int> first(0, &budget);
+        zeta::AsyncQueue<int> second(0, &budget);
+        const auto baseline = budget.MemoryUsed();
+        zeta::CancellationSource source;
+        auto pending = first.Receive(source.GetToken());
+        REQUIRE(first.PendingReceivers() == 1);
+        REQUIRE(budget.QueueUsed() == 1);
+        REQUIRE(budget.MemoryUsed() > baseline);
+        auto rejected = second.Receive();
+        REQUIRE(rejected.IsReady());
+        REQUIRE(std::move(rejected).Get().status().code() ==
+                zeta::StatusCode::kResourceExhausted);
+        REQUIRE(second.PendingReceivers() == 0);
+        REQUIRE(budget.QueueUsed() == 1);
+        REQUIRE(source.RequestCancellation());
+        REQUIRE(pending.IsReady());
+        REQUIRE(std::move(pending).Get().status().code() == zeta::StatusCode::kCancelled);
+        REQUIRE(budget.QueueUsed() == 0);
+        REQUIRE(budget.MemoryUsed() == baseline);
+
+        auto delivered = second.Receive();
+        REQUIRE(budget.QueueUsed() == 1);
+        REQUIRE(second.Send(42).ok());
+        REQUIRE(std::move(delivered).Get().value() == 42);
+        REQUIRE(budget.QueueUsed() == 0);
+        REQUIRE(budget.MemoryUsed() == baseline);
+
+        auto closing = first.Receive();
+        REQUIRE(budget.QueueUsed() == 1);
+        first.Close(zeta::UnavailableError("closed"));
+        REQUIRE(closing.IsReady());
+        REQUIRE(std::move(closing).Get().status().code() == zeta::StatusCode::kUnavailable);
+        REQUIRE(budget.QueueUsed() == 0);
+        REQUIRE(budget.MemoryUsed() == baseline);
+        REQUIRE(second.Send(7).ok());
+        REQUIRE(budget.QueueUsed() == 1);
+    }
+    REQUIRE(budget.QueueUsed() == 0);
+    REQUIRE(budget.MemoryUsed() == 0);
+}
+
+TEST_CASE("AsyncQueue: zero queue budget rejects buffering and waiting",
+          "[futures][async_queue][budget]") {
+    zeta::ResourceBudget budget({.queue_items = 0});
+    zeta::AsyncQueue<int> queue(0, &budget);
+    REQUIRE(queue.Send(1).code() == zeta::StatusCode::kResourceExhausted);
+    auto rejected = queue.Receive();
+    REQUIRE(rejected.IsReady());
+    REQUIRE(std::move(rejected).Get().status().code() == zeta::StatusCode::kResourceExhausted);
+    REQUIRE(queue.Size() == 0);
+    REQUIRE(queue.PendingReceivers() == 0);
+    REQUIRE(budget.QueueUsed() == 0);
+}
+
+TEST_CASE("AsyncQueue: memory exhaustion rejects growth but allows draining",
+          "[futures][async_queue][budget][memory]") {
+    using Value = std::array<std::byte, 512>;
+    zeta::ResourceBudget budget({64 * 1024});
+    {
+        zeta::AsyncQueue<Value> queue(0, &budget);
+        for (int i = 0; i < 8; ++i) REQUIRE(queue.Send(Value{}).ok());
+        const auto held = budget.MemoryRemaining();
+        REQUIRE(budget.TryReserveMemory(held).ok());
+        std::size_t attempts = 0;
+        while (attempts < 1024 && queue.TrySend(Value{}).ok()) ++attempts;
+        REQUIRE(attempts < 1024);
+        REQUIRE(queue.TrySend(Value{}).code() == zeta::StatusCode::kResourceExhausted);
+        REQUIRE(budget.QueueUsed() == queue.Size());
+        auto ready = queue.Receive();
+        REQUIRE(ready.IsReady());
+        REQUIRE(std::move(ready).Get().ok());
+        REQUIRE(budget.QueueUsed() == queue.Size());
+        budget.ReleaseMemory(held);
+        REQUIRE(queue.Send(Value{}).ok());
+        queue.Close();
+        while (queue.TryReceive()) {}
+        REQUIRE(budget.QueueUsed() == 0);
+    }
+    REQUIRE(budget.MemoryUsed() == 0);
+}
+
+TEST_CASE("AsyncQueue: failed waiter allocations roll back memory and queue slots",
+          "[futures][async_queue][budget][memory]") {
+    std::size_t baseline = 0;
+    std::size_t waiter_bytes = 0;
+    {
+        zeta::ResourceBudget sizing;
+        zeta::AsyncQueue<int> queue(0, &sizing);
+        baseline = sizing.MemoryUsed();
+        auto waiting = queue.Receive();
+        waiter_bytes = sizing.MemoryUsed() - baseline;
+        REQUIRE(waiter_bytes > 0);
+        queue.Close();
+        REQUIRE(waiting.IsReady());
+    }
+
+    SECTION("state construction rejects insufficient memory") {
+        zeta::ResourceBudget budget({0});
+        REQUIRE_THROWS_AS((zeta::AsyncQueue<int>(0, &budget)), std::bad_alloc);
+        REQUIRE(budget.MemoryUsed() == 0);
+        REQUIRE(budget.QueueUsed() == 0);
+    }
+    SECTION("waiter object allocation fails before moving the promise") {
+        zeta::ResourceBudget budget({baseline});
+        zeta::AsyncQueue<int> queue(0, &budget);
+        auto rejected = queue.Receive();
+        REQUIRE(rejected.IsReady());
+        REQUIRE(std::move(rejected).Get().status().code() ==
+                zeta::StatusCode::kResourceExhausted);
+        REQUIRE(queue.PendingReceivers() == 0);
+        REQUIRE(budget.QueueUsed() == 0);
+        REQUIRE(budget.MemoryUsed() == baseline);
+    }
+    SECTION("list allocation fails after moving the promise into the waiter") {
+        zeta::ResourceBudget budget({baseline + waiter_bytes - 1});
+        zeta::AsyncQueue<int> queue(0, &budget);
+        auto rejected = queue.Receive();
+        REQUIRE(rejected.IsReady());
+        REQUIRE(std::move(rejected).Get().status().code() ==
+                zeta::StatusCode::kResourceExhausted);
+        REQUIRE(queue.PendingReceivers() == 0);
+        REQUIRE(budget.QueueUsed() == 0);
+        REQUIRE(budget.MemoryUsed() == baseline);
+    }
+}
+
+TEST_CASE("AsyncQueue: releases receiver quota before running continuations",
+          "[futures][async_queue][budget][continuation]") {
+    zeta::ResourceBudget budget({.queue_items = 1});
+    zeta::AsyncQueue<int> first(0, &budget);
+    zeta::AsyncQueue<int> second(0, &budget);
+    zeta::CancellationSource source;
+    auto continuation = std::move(first.Receive(source.GetToken())).ThenTry(
+        [&](zeta::StatusOr<int> result) {
+            const auto status = second.Send(result.ok() ? result.value() : -1);
+            return status.ok();
+        });
+    SECTION("direct delivery") {
+        REQUIRE(first.Send(42).ok());
+    }
+    SECTION("cancellation") {
+        REQUIRE(source.RequestCancellation());
+    }
+    SECTION("close") {
+        first.Close();
+    }
+    REQUIRE(continuation.IsReady());
+    REQUIRE(std::move(continuation).Get().value());
+    REQUIRE(budget.QueueUsed() == 1);
+    REQUIRE(second.TryReceive().has_value());
+    REQUIRE(budget.QueueUsed() == 0);
+}
+
+TEST_CASE("AsyncQueue: throwing moves preserve buffered item quota",
+          "[futures][async_queue][budget][exception]") {
+    struct Value {
+        explicit Value(bool* fail) : fail(fail) {}
+        Value(const Value&) = default;
+        Value(Value&& other) : fail(other.fail) {
+            if (*fail) throw std::runtime_error("move failed");
+        }
+        bool* fail;
+    };
+    zeta::ResourceBudget budget;
+    bool fail = true;
+    zeta::AsyncQueue<Value> queue(2, &budget);
+    Value value(&fail);
+    REQUIRE_THROWS_AS(queue.TrySend(value), std::runtime_error);
+    REQUIRE(queue.Size() == 0);
+    REQUIRE(budget.QueueUsed() == 0);
+    fail = false;
+    REQUIRE(queue.TrySend(value).ok());
+    fail = true;
+    REQUIRE_THROWS_AS(queue.TryReceive(), std::runtime_error);
+    REQUIRE_THROWS_AS(queue.Receive(), std::runtime_error);
+    REQUIRE(queue.Size() == 1);
+    REQUIRE(budget.QueueUsed() == 1);
+    fail = false;
+    REQUIRE(queue.TryReceive().has_value());
+    REQUIRE(budget.QueueUsed() == 0);
+}
+
 TEST_CASE("AsyncQueue: pending receive observes cancellation",
           "[futures][async_queue][cancel]") {
     zeta::AsyncQueue<int> queue;
@@ -215,7 +403,8 @@ TEST_CASE("AsyncQueue: pending receive observes cancellation",
 TEST_CASE("AsyncQueue: send and cancellation race safely",
           "[futures][async_queue][race]") {
     for (int iteration = 0; iteration != 200; ++iteration) {
-        zeta::AsyncQueue<int> queue;
+        zeta::ResourceBudget budget({.queue_items = 1});
+        zeta::AsyncQueue<int> queue(0, &budget);
         zeta::CancellationSource source;
         auto pending = queue.Receive(source.GetToken());
         std::atomic<bool> start{false};
@@ -240,6 +429,9 @@ TEST_CASE("AsyncQueue: send and cancellation race safely",
         REQUIRE((result.ok() ||
                  result.status().code() == zeta::StatusCode::kCancelled));
         queue.Close();
+        REQUIRE(budget.QueueUsed() == queue.Size());
+        (void)queue.TryReceive();
+        REQUIRE(budget.QueueUsed() == 0);
     }
 }
 
@@ -327,7 +519,8 @@ TEST_CASE("AsyncQueue: close preserves buffered values",
 TEST_CASE("AsyncQueue: send close and cancellation race resolves once",
           "[futures][async_queue][race][stress]") {
     for (int iteration = 0; iteration != 200; ++iteration) {
-        zeta::AsyncQueue<int> queue;
+        zeta::ResourceBudget budget({.queue_items = 1});
+        zeta::AsyncQueue<int> queue(0, &budget);
         zeta::CancellationSource source;
         auto pending = queue.Receive(source.GetToken());
         std::atomic<bool> start{false};
@@ -364,5 +557,8 @@ TEST_CASE("AsyncQueue: send close and cancellation race resolves once",
                      result.status().code() == zeta::StatusCode::kUnavailable));
         }
         REQUIRE(queue.PendingReceivers() == 0);
+        REQUIRE(budget.QueueUsed() == queue.Size());
+        (void)queue.TryReceive();
+        REQUIRE(budget.QueueUsed() == 0);
     }
 }

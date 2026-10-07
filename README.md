@@ -852,6 +852,21 @@ Closing an async queue rejects new sends, drains already buffered values, and
 completes pending receives with the supplied status. It has no transport or
 service-specific semantics.
 
+Pass a `ResourceBudget*` as the second constructor argument to bound queue
+memory and outstanding work across multiple queues. Both buffered values and
+pending receivers consume one `queue_items` slot; receivers release it on
+delivery, cancellation, or close. If a slot or memory allocation is denied,
+`Receive()` returns a ready Future with `ResourceExhausted`. Reading a buffered
+value does not allocate a waiter, so a full memory budget still permits draining.
+Direct delivery to an existing receiver does not need an additional slot.
+
+The memory charge covers the queue state and its shared control block, deque
+blocks and maps, waiter objects and control blocks, and waiter list nodes.
+Future states, cancellation registrations, status message allocations, and heap
+storage owned by `T` are outside this accounting. The budget must outlive the
+queue and all concurrent operations, including cancellation callbacks. Buffered
+values keep their queue-item charge after close until drained or destroyed.
+
 For C++20 coroutine-based composition, include `zeta/futures/coroutine.h` and
 return `zeta::Coroutine<T>` from the coroutine function. Awaiting a Future
 returns a `StatusOr<T>`, so errors can be propagated without exceptions:
@@ -897,6 +912,19 @@ messages.Close();
 
 `Channel<T>` supports move-only values. `Receive()` returns `std::nullopt` only
 when the channel is closed and empty.
+
+`Channel<T>` and `BoundedQueue<T>` accept a borrowed `ResourceBudget*` after the
+capacity argument. They charge deque blocks and maps to `memory_bytes` and
+buffered values to `queue_items`. Enqueue operations return `false` if storage
+allocation fails; other value-construction exceptions propagate and roll back
+the reserved queue slot. Constructors can throw `std::bad_alloc`, including
+when the standard library allocates initial deque storage. Clearing or draining
+releases queue slots; retained deque storage stays charged until deallocated.
+The budget must outlive the queue. Heap storage owned by `T` is not included.
+
+If a blocking sender fails after being admitted, the channel wakes another
+sender for the available slot. Budget exhaustion rejects an enqueue instead
+of waiting for another component to return shared budget.
 
 `LockFreeQueue<T>` is a bounded MPMC queue for `TryPush()` and `TryPop()` when
 callers need lock-free progress and can handle a full or empty result. Its

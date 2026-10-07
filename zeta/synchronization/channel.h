@@ -4,12 +4,13 @@
 /// @file   synchronization/channel.h
 /// @brief  Thread-safe blocking queue with close semantics.
 
-#include "zeta/memory/resource_budget.h"
+#include "zeta/memory/budget_allocator.h"
 
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <utility>
 
@@ -19,10 +20,10 @@ template <typename T>
 class Channel {
 public:
     explicit Channel(std::size_t capacity = 0,
-                     ResourceBudget* budget = nullptr) noexcept
-        : capacity_(capacity), budget_(budget) {}
+                     ResourceBudget* budget = nullptr)
+        : capacity_(capacity), budget_(budget), queue_(BudgetAllocator<T>(budget)) {}
 
-    explicit Channel(ResourceBudget* budget) noexcept
+    explicit Channel(ResourceBudget* budget)
         : Channel(0, budget) {}
 
     ~Channel() {
@@ -43,12 +44,21 @@ public:
         if (closed_) return false;
 
         if (budget_ != nullptr && !budget_->TryReserveQueue().ok()) {
+            lock.unlock();
+            not_full_.notify_one();
             return false;
         }
         try {
             queue_.push_back(std::move(value));
+        } catch (const std::bad_alloc&) {
+            if (budget_ != nullptr) budget_->ReleaseQueue();
+            lock.unlock();
+            not_full_.notify_one();
+            return false;
         } catch (...) {
             if (budget_ != nullptr) budget_->ReleaseQueue();
+            lock.unlock();
+            not_full_.notify_one();
             throw;
         }
         lock.unlock();
@@ -67,6 +77,9 @@ public:
         }
         try {
             queue_.push_back(std::move(value));
+        } catch (const std::bad_alloc&) {
+            if (budget_ != nullptr) budget_->ReleaseQueue();
+            return false;
         } catch (...) {
             if (budget_ != nullptr) budget_->ReleaseQueue();
             throw;
@@ -129,10 +142,9 @@ private:
     }
 
     void ReleaseBufferedLocked() noexcept {
-        if (budget_ != nullptr && !queue_.empty()) {
-            budget_->ReleaseQueue(queue_.size());
-        }
+        const auto count = queue_.size();
         queue_.clear();
+        if (budget_ != nullptr && count != 0) budget_->ReleaseQueue(count);
     }
 
     const std::size_t capacity_;
@@ -140,7 +152,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable not_empty_;
     std::condition_variable not_full_;
-    std::deque<T> queue_;
+    std::deque<T, BudgetAllocator<T>> queue_;
     bool closed_ = false;
 };
 
