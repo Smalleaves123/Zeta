@@ -131,6 +131,7 @@ public:
 
     btree_map(const btree_map&) = default;
     btree_map& operator=(const btree_map&) = default;
+    /// Moving leaves the source empty and available for insertion again.
     btree_map(btree_map&&) noexcept = default;
     btree_map& operator=(btree_map&&) noexcept = default;
 

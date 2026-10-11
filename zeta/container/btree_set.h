@@ -45,6 +45,7 @@ public:
 
     btree_set(const btree_set&) = default;
     btree_set& operator=(const btree_set&) = default;
+    /// Moving leaves the source empty and available for insertion again.
     btree_set(btree_set&&) noexcept = default;
     btree_set& operator=(btree_set&&) noexcept = default;
 

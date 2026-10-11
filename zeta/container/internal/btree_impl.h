@@ -171,8 +171,15 @@ public:
         }
         return *this;
     }
-    Btree(Btree&&) noexcept = default;
-    Btree& operator=(Btree&&) noexcept = default;
+    Btree(Btree&& other) noexcept
+        : root_(std::move(other.root_)), size_(std::exchange(other.size_, 0)) {}
+    Btree& operator=(Btree&& other) noexcept {
+        if (this != &other) {
+            root_ = std::move(other.root_);
+            size_ = std::exchange(other.size_, 0);
+        }
+        return *this;
+    }
     ~Btree() = default;
 
     // ── Capacity ──────────────────────────────────────────────────
@@ -216,6 +223,9 @@ public:
     // ── Insert ────────────────────────────────────────────────────
 
     std::pair<iterator, bool> insert(value_type v) {
+        // Moves leave an empty tree without allocating inside noexcept code.
+        // Recreate its root only when the source is used for insertion again.
+        if (root_ == nullptr) root_ = std::make_unique<Node>();
         if constexpr (std::copy_constructible<value_type>) {
             auto k = Params::get_key(v);
             Node* node = root_.get();

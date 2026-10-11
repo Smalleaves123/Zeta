@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <utility>
 
 namespace {
 
@@ -28,7 +29,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     std::map<int, int> expected;
 
     for (std::size_t i = 0; i < size; ++i) {
-        std::uint8_t op = data[i] % 6U;
+        std::uint8_t op = data[i] % 8U;
         int key = static_cast<int>(static_cast<int8_t>(data[i]));
         int value = static_cast<int>((i + 1) < size ? static_cast<int8_t>(data[i + 1]) : 0);
 
@@ -60,6 +61,22 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
             actual.clear();
             expected.clear();
             break;
+        case 6:
+        case 7: {
+            auto moved = [&] {
+                if (op == 6) return zeta::btree_map<int, int>(std::move(actual));
+                zeta::btree_map<int, int> destination;
+                destination.insert({key, value});
+                destination = std::move(actual);
+                return destination;
+            }();
+            CheckEqual(moved, expected);
+            if (!actual.empty() || actual.begin() != actual.end()) __builtin_trap();
+            if (!actual.insert({key, value}).second) __builtin_trap();
+            if (actual.size() != 1 || actual.find(key)->second != value) __builtin_trap();
+            actual = std::move(moved);
+            break;
+        }
         default:
             break;
         }

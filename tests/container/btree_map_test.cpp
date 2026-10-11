@@ -3,8 +3,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 namespace {
 
@@ -200,6 +203,60 @@ TEST_CASE("btree_map: erase from internal node keeps ordering intact", "[btree][
     REQUIRE(m.contains(65));
 }
 
+TEST_CASE("btree_map: moved sources are empty and reusable", "[btree][map][move]") {
+    using Map = zeta::btree_map<int, int>;
+    STATIC_REQUIRE(std::is_nothrow_move_constructible_v<Map>);
+    STATIC_REQUIRE(std::is_nothrow_move_assignable_v<Map>);
+    Map source;
+    for (int i = 0; i < 100; ++i) source.insert({i, i * 2});
+    const auto verify = [&](const Map& destination) {
+        REQUIRE(destination.size() == 100);
+        REQUIRE(source.empty());
+        REQUIRE(source.size() == 0);
+        REQUIRE(source.begin() == source.end());
+        REQUIRE_FALSE(source.contains(0));
+        REQUIRE(source.erase(0) == 0);
+        const Map copied(source);
+        REQUIRE(copied.empty());
+        for (int i = 0; i < 100; ++i) {
+            REQUIRE(source.insert({i, i * 3}).second);
+            REQUIRE(destination.find(i)->second == i * 2);
+        }
+        REQUIRE(source.size() == 100);
+        source.clear();
+        REQUIRE(source.empty());
+        source[200] = 400;
+        REQUIRE(source.find(200)->second == 400);
+    };
+    SECTION("move construction") {
+        const Map destination(std::move(source));
+        verify(destination);
+    }
+    SECTION("move assignment replaces existing contents") {
+        Map destination;
+        destination.insert({-1, -1});
+        destination = std::move(source);
+        REQUIRE_FALSE(destination.contains(-1));
+        verify(destination);
+    }
+}
+
+TEST_CASE("btree_map: empty and repeated moves preserve valid sources",
+          "[btree][map][move]") {
+    zeta::btree_map<int, std::unique_ptr<int>> source;
+    auto destination = std::move(source);
+    REQUIRE(destination.empty());
+    REQUIRE(source.insert({1, std::make_unique<int>(7)}).second);
+    destination = std::move(source);
+    REQUIRE(source.empty());
+    REQUIRE(*destination.find(1)->second == 7);
+    source = std::move(destination);
+    REQUIRE(destination.empty());
+    REQUIRE(*source.find(1)->second == 7);
+    REQUIRE(destination.insert({2, std::make_unique<int>(8)}).second);
+    REQUIRE(*destination.find(2)->second == 8);
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // btree_set
 // ═══════════════════════════════════════════════════════════════════════
@@ -223,4 +280,24 @@ TEST_CASE("btree_set: ordered iteration", "[btree][set]") {
         REQUIRE(v == expected);
         ++expected;
     }
+}
+
+TEST_CASE("btree_set: moved sources are empty and reusable", "[btree][set][move]") {
+    zeta::btree_set<int> source{1, 2, 3};
+    auto destination = std::move(source);
+    REQUIRE(destination.size() == 3);
+    REQUIRE(source.empty());
+    REQUIRE(source.begin() == source.end());
+    REQUIRE(source.insert(4).second);
+    REQUIRE(source.contains(4));
+    source = std::move(destination);
+    REQUIRE(source.size() == 3);
+    REQUIRE(destination.empty());
+    REQUIRE(destination.begin() == destination.end());
+    const zeta::btree_set<int> copied(destination);
+    REQUIRE(copied.empty());
+    REQUIRE(destination.insert(5).second);
+    REQUIRE(destination.size() == 1);
+    REQUIRE(destination.erase(5) == 1);
+    REQUIRE(destination.empty());
 }

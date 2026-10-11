@@ -34,6 +34,9 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- B-tree move construction and assignment now leave the source empty and
+  reusable. Insertion lazily recreates the source root, preserving `noexcept`
+  moves for both `btree_map` and `btree_set`.
 - `Format()` now checks positional-index arithmetic and preserves invalid or
   unavailable placeholders instead of dropping their text. `StrSplit()` with
   `SkipEmpty` skips empty pieces iteratively, avoiding stack overflow for long
