@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -217,10 +218,16 @@ private:
             uint64_t stripe[4] = {v, 0, 0, 0};
             accumulate(stripe);
         } else if constexpr (std::is_floating_point_v<T>) {
-            // Hash floating point via its byte representation.
-            // +0.0 and -0.0 are deliberately different (matches IEEE).
-            uint64_t bits;
-            std::memcpy(&bits, &value, sizeof(bits));
+            uint64_t bits = 0;
+            if constexpr (sizeof(T) <= sizeof(bits)) {
+                // Read only the value's width and normalize equal signed zeros.
+                const T normalized = value == T{0} ? T{0} : value;
+                std::memcpy(&bits, &normalized, sizeof(T));
+            } else {
+                // Extended floating types may contain indeterminate padding.
+                // Their standard value hash avoids reading or hashing it.
+                bits = std::hash<T>{}(value);
+            }
             Feed(static_cast<const void*>(&bits), sizeof(bits));
         } else {
             // Generic: fall back to std::hash.
@@ -276,6 +283,8 @@ struct Hash<const char*> {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// Combines a seed with one or more hashable values.
+/// Floating-point signed zeros hash identically. Floating-point types wider
+/// than 64 bits use their standard value hash so padding does not affect it.
 ///
 ///   uint64_t h = zeta::hash_combine(0, a, b, c);
 template <typename... Ts>

@@ -34,6 +34,10 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- Floating-point `hash_combine()` now reads only the value's width, normalizes
+  signed zero, and uses the standard value hash for extended types wider than
+  64 bits. Hashes of `float`, negative zero, and extended floating values may
+  change; non-zero `double` values retain their existing representation hash.
 - `TaskGroup` now accepts a shared queue/CPU budget; `RequestTaskGroup` uses
   its context's budget automatically. Queued tasks release quota at execution
   or discard, and CPU charges and captured-resource cleanup finish before

@@ -14,6 +14,29 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     std::string_view input(storage);
     std::uint64_t seed = size > 0 ? data[0] : 0;
 
+    // Exercise float widths as well as arbitrary byte and string inputs.
+    const auto check_floating = [seed](auto value) {
+        using T = decltype(value);
+        const T copy = value;
+        const auto hash = zeta::hash_combine(seed, value);
+        if (hash != zeta::hash_combine(seed, copy)) __builtin_trap();
+        if (value == T{0} && hash != zeta::hash_combine(seed, -value)) {
+            __builtin_trap();
+        }
+    };
+    float float_value = 0;
+    double double_value = 0;
+    if (size >= sizeof(float_value)) {
+        std::memcpy(&float_value, data, sizeof(float_value));
+    }
+    if (size >= sizeof(double_value)) {
+        std::memcpy(&double_value, data, sizeof(double_value));
+    }
+    check_floating(float_value);
+    check_floating(double_value);
+    check_floating(static_cast<long double>(double_value));
+    check_floating(static_cast<long double>(seed) / 3.0L);
+
     zeta::HashState incremental(seed);
     std::size_t pos = 0;
     while (pos < size) {

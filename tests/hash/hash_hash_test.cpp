@@ -2,7 +2,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <cstring>
+#include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -146,6 +149,45 @@ TEST_CASE("hash: hash_range", "[hash][free]") {
     REQUIRE(h1 == h2);
     REQUIRE(h1 != h3);
     REQUIRE(h1 != 0);
+}
+
+TEST_CASE("hash: floating combinations respect value equality and width",
+          "[hash][free][floating]") {
+    const auto check = []<typename T>() {
+        const T one = T{1};
+        REQUIRE(hash_combine(42, one) == hash_combine(42, T{1}));
+        REQUIRE(hash_combine(42, one) != hash_combine(42, T{2}));
+        REQUIRE(hash_combine(42, one) != hash_combine(43, one));
+        REQUIRE(hash_combine(42, T{0}) == hash_combine(42, -T{0}));
+
+        const T next = std::nextafter(one, T{2});
+        REQUIRE(next != one);
+        REQUIRE(hash_combine(42, one) != hash_combine(42, next));
+        const T infinity = std::numeric_limits<T>::infinity();
+        REQUIRE(hash_combine(42, infinity) == hash_combine(42, infinity));
+        REQUIRE(hash_combine(42, infinity) != hash_combine(42, -infinity));
+        const T nan = std::numeric_limits<T>::quiet_NaN();
+        REQUIRE(hash_combine(42, nan) == hash_combine(42, nan));
+    };
+    check.operator()<float>();
+    check.operator()<double>();
+    check.operator()<long double>();
+}
+
+TEST_CASE("hash: equal extended floating values ignore storage padding",
+          "[hash][free][floating]") {
+    using T = long double;
+    alignas(T) unsigned char first[sizeof(T)];
+    alignas(T) unsigned char second[sizeof(T)];
+    std::memset(first, 0x11, sizeof(first));
+    std::memset(second, 0xee, sizeof(second));
+    // Construction into differently filled storage may retain padding bytes.
+    auto* a = std::construct_at(reinterpret_cast<T*>(first), T{1.25L});
+    auto* b = std::construct_at(reinterpret_cast<T*>(second), T{1.25L});
+    REQUIRE(*a == *b);
+    REQUIRE(hash_combine(42, *a) == hash_combine(42, *b));
+    std::destroy_at(a);
+    std::destroy_at(b);
 }
 
 TEST_CASE("hash: hash_bytes", "[hash][free]") {
