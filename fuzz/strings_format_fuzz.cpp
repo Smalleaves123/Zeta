@@ -39,6 +39,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     auto r4 = zeta::Format(std::string_view(input), a, b, storage);
     auto r5 = zeta::Format("{{{0}}}:{1}:{}", a, b, n0);
 
+    // Missing arguments remain visible instead of silently disappearing.
+    if (zeta::Format("{} {}", a) != std::string(a) + " {}") __builtin_trap();
+    // Arbitrary digit runs exercise checked positional-index accumulation.
+    const std::string oversized = "{" + std::string(20 + size % 1000, '9') + "}";
+    if (zeta::Format(oversized, a) != oversized) __builtin_trap();
+
     volatile std::size_t sink =
         r0.size() + r1.size() + r2.size() + r3.size() + r4.size() + r5.size();
     (void)sink;

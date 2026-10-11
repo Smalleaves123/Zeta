@@ -18,6 +18,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -37,7 +38,7 @@ namespace strings_internal {
 // the closing `}`.  `pos` is the index of the placed argument (0-based,
 // incrementing for each `{}`).
 [[nodiscard]] inline const char* ParsePlaceholder(
-    const char* fmt, const char* end, int& arg_index) noexcept {
+    const char* fmt, const char* end, size_t& arg_index) noexcept {
     const char* p = fmt;
     assert(p != end && *p == '{');
     ++p; // skip '{'
@@ -52,19 +53,29 @@ namespace strings_internal {
     if (p != end && *p == '{') { ++p; return p; }
 
     // '{N}' — parse index.
-    int idx = 0;
+    constexpr size_t kInvalidIndex = std::numeric_limits<size_t>::max();
+    const char* digits = p;
+    size_t idx = 0;
+    bool overflow = false;
     while (p != end && *p >= '0' && *p <= '9') {
-        idx = idx * 10 + static_cast<int>(*p - '0');
+        const size_t digit = static_cast<size_t>(*p - '0');
+        if (!overflow) {
+            if (idx > (kInvalidIndex - digit) / 10) {
+                overflow = true;
+            } else {
+                idx = idx * 10 + digit;
+            }
+        }
         ++p;
     }
-    if (p != end && *p == '}') {
-        arg_index = idx;
+    if (p != digits && p != end && *p == '}') {
+        arg_index = overflow ? kInvalidIndex : idx;
         ++p;
         return p;
     }
 
     // Malformed — treat as literal text.
-    arg_index = -1;
+    arg_index = kInvalidIndex;
     return fmt + 1;
 }
 
@@ -77,6 +88,9 @@ namespace strings_internal {
 ///
 /// All arguments are converted to string pieces and spliced into the
 /// result.  `{{` produces a literal `{`, `}}` a literal `}`.
+/// Malformed placeholders, out-of-range indices, and placeholders without an
+/// available argument are preserved literally. Positional indices do not
+/// advance the index used by `{}`. With no arguments, the input is copied.
 template <typename... Args>
 [[nodiscard]] std::string Format(const char* fmt, const Args&... args) {
     using strings_internal::AlphaNum;
@@ -91,13 +105,11 @@ template <typename... Args>
         return result;
     } else {
         const AlphaNum pieces[] = {AlphaNum(args)...};
-        bool used[kNumArgs] = {};
-        (void)used;
 
         const char* end = fmt;
         while (*end) ++end;
 
-        int auto_index = 0;
+        size_t auto_index = 0;
         const char* p = fmt;
         while (p != end) {
             if (*p == '{') {
@@ -105,19 +117,20 @@ template <typename... Args>
                     result += '{';
                     p += 2;
                 } else if (p + 1 != end && *(p + 1) == '}') {
-                    if (auto_index < static_cast<int>(kNumArgs)) {
-                        result += pieces[auto_index].piece();
+                    if (auto_index < kNumArgs) {
+                        result += pieces[auto_index++].piece();
+                    } else {
+                        result += "{}";
                     }
-                    ++auto_index;
                     p += 2;
                 } else {
-                    int idx = auto_index;
+                    const char* placeholder = p;
+                    size_t idx = auto_index;
                     p = strings_internal::ParsePlaceholder(p, end, idx);
-                    if (idx >= 0 && static_cast<size_t>(idx) < kNumArgs) {
+                    if (idx < kNumArgs) {
                         result += pieces[idx].piece();
-                        used[idx] = true;
                     } else {
-                        result += '{';
+                        result.append(placeholder, static_cast<size_t>(p - placeholder));
                     }
                 }
             } else if (*p == '}') {

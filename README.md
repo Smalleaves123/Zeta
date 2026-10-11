@@ -516,11 +516,20 @@ zeta::StrAppend(buf, "event=", event_id, ", ts=", timestamp);
 
 Supported types: `const char*`, `std::string`, `std::string_view`, `char`, `bool`, all integral types, `float`, `double`.
 
+`zeta::Format` accepts the same arguments with `{}` or positional `{N}`
+placeholders. Invalid or unavailable placeholders remain in the output:
+`Format("{} {}", 1)` returns `"1 {}"`, and `Format("{9999999999}", 1)`
+returns the original placeholder. Positional indices do not advance the
+automatic index. With no arguments, the input is copied literally.
+
 ---
 
 ### 6. `zeta/strings/str_split.h` — `StrSplit`
 
 Zero-copy split yielding `std::string_view` pieces. No heap allocations, no substring copies.
+
+`SkipEmpty` skips consecutive delimiters iteratively, keeping stack usage
+constant even for long runs of empty pieces.
 
 ```cpp
 #include <zeta/strings/str_split.h>

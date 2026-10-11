@@ -206,6 +206,39 @@ TEST_CASE("StrSplit: SkipEmpty with string delimiter", "[str_split][skipempty]")
     }
 }
 
+TEST_CASE("StrSplit: long empty runs use bounded stack space",
+          "[str_split][skipempty][regression]") {
+    const std::string delimiters(200000, ',');
+    const auto check = [&](auto delimiter) {
+        const auto empty = zeta::StrSplit(delimiters, delimiter, zeta::SkipEmpty);
+        REQUIRE(empty.begin() == empty.end());
+
+        const std::string text = delimiters + "a" + delimiters + "b" + delimiters;
+        const auto range = zeta::StrSplit(text, delimiter, zeta::SkipEmpty);
+        auto it = range.begin();
+        REQUIRE(it != range.end());
+        REQUIRE(*it++ == "a");
+        REQUIRE(it != range.end());
+        REQUIRE(*it++ == "b");
+        REQUIRE(it == range.end());
+    };
+    check(',');
+    check(std::string_view(","));
+    check(zeta::ByAnyChar{",;"});
+}
+
+TEST_CASE("StrSplit: skipping empty runs preserves the piece limit",
+          "[str_split][skipempty][maxsplits]") {
+    const std::string text = std::string(200000, ',') + "a,,b,c,";
+    auto range = zeta::StrSplit(text, ',', zeta::SkipEmpty, zeta::MaxSplits_t{2});
+    auto it = range.begin();
+    REQUIRE(it != range.end());
+    REQUIRE(*it++ == "a");
+    REQUIRE(it != range.end());
+    REQUIRE(*it++ == ",b,c,");
+    REQUIRE(it == range.end());
+}
+
 // ═══════════════════════════════════════════════════════════════════
 // MaxSplits option
 // ═══════════════════════════════════════════════════════════════════

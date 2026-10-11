@@ -34,6 +34,10 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- `Format()` now checks positional-index arithmetic and preserves invalid or
+  unavailable placeholders instead of dropping their text. `StrSplit()` with
+  `SkipEmpty` skips empty pieces iteratively, avoiding stack overflow for long
+  delimiter runs while retaining its existing piece-limit behavior.
 - Floating-point `hash_combine()` now reads only the value's width, normalizes
   signed zero, and uses the standard value hash for extended types wider than
   64 bits. Hashes of `float`, negative zero, and extended floating values may

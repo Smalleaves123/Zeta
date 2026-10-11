@@ -97,66 +97,67 @@ private:
     void advance() {
         if (done_) return;
 
-        if constexpr (std::is_same_v<Delim, ByString>) {
-            if (delim_.s.empty()) {
-                if (remaining_.empty()) {
+        // Empty pieces are skipped iteratively, including long delimiter runs.
+        for (;;) {
+            if constexpr (std::is_same_v<Delim, ByString>) {
+                if (delim_.s.empty()) {
+                    if (remaining_.empty()) {
+                        done_ = true;
+                        return;
+                    }
+                    current_   = remaining_;
+                    remaining_ = std::string_view{};
+                    ++count_;
+                    return;
+                }
+            }
+
+            // Trailing empty after delimiter-at-end
+            if (need_trailing_) {
+                need_trailing_ = false;
+                if constexpr (SkipEmptyV) {
+                    // trailing empty counts as empty → skip it
                     done_ = true;
                     return;
                 }
+                current_ = std::string_view{};
+                ++count_;
+                return;
+            }
+
+            if (remaining_.empty()) {
+                done_ = true;
+                return;
+            }
+
+            // MaxSplits: if we've produced enough, the rest is one piece.
+            // Don't set done_=true — let the next advance() detect empty
+            // remaining_ so the current piece is yielded to the caller.
+            if (max_splits_ != SIZE_MAX && count_ + 1 >= max_splits_) {
                 current_   = remaining_;
                 remaining_ = std::string_view{};
                 ++count_;
                 return;
             }
-        }
 
-        // Trailing empty after delimiter-at-end
-        if (need_trailing_) {
-            need_trailing_ = false;
+            size_t pos = find_delim(remaining_);
+            if (pos == npos) {
+                current_   = remaining_;
+                remaining_ = std::string_view{};
+            } else {
+                current_   = remaining_.substr(0, pos);
+                size_t dsz = delim_size();
+                remaining_ = remaining_.substr(pos + dsz);
+                if (remaining_.empty()) need_trailing_ = true;
+            }
+
+            // Skip empty pieces
             if constexpr (SkipEmptyV) {
-                // trailing empty counts as empty → skip it
-                done_ = true;
-                return;
+                if (current_.empty()) continue;
             }
-            current_ = std::string_view{};
             ++count_;
             return;
         }
-
-        if (remaining_.empty()) {
-            done_ = true;
-            return;
-        }
-
-        // MaxSplits: if we've produced enough, the rest is one piece.
-        // Don't set done_=true — let the next advance() detect empty
-        // remaining_ so the current piece is yielded to the caller.
-        if (max_splits_ != SIZE_MAX && count_ + 1 >= max_splits_) {
-            current_   = remaining_;
-            remaining_ = std::string_view{};
-            ++count_;
-            return;
-        }
-
-        size_t pos = find_delim(remaining_);
-        if (pos == npos) {
-            current_   = remaining_;
-            remaining_ = std::string_view{};
-        } else {
-            current_   = remaining_.substr(0, pos);
-            size_t dsz = delim_size();
-            remaining_ = remaining_.substr(pos + dsz);
-            if (remaining_.empty()) need_trailing_ = true;
-        }
-
-        // Skip empty pieces
-        if constexpr (SkipEmptyV) {
-            if (current_.empty() && !done_) {
-                advance();
-                return;
-            }
-        }
-        ++count_;
     }
 
     size_t find_delim(std::string_view s) const noexcept {
