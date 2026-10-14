@@ -14,6 +14,9 @@
 
 namespace zeta {
 
+template <typename T>
+class StatusOr;
+
 [[nodiscard]] inline bool IsCancelled(const Status& status) noexcept {
     return status.code() == StatusCode::kCancelled;
 }
@@ -132,6 +135,18 @@ public:
 
     [[nodiscard]] operator Status() && {  // NOLINT
         return std::move(*this).Build();
+    }
+
+    /// Allows streamed error returns from functions returning StatusOr<T>.
+    /// StatusOr must be complete at the conversion site.
+    template <typename T>
+    [[nodiscard]] operator StatusOr<T>() const& {  // NOLINT
+        return StatusOr<T>(Build());
+    }
+
+    template <typename T>
+    [[nodiscard]] operator StatusOr<T>() && {  // NOLINT
+        return StatusOr<T>(std::move(*this).Build());
     }
 
 private:

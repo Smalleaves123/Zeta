@@ -34,6 +34,10 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- `StatusBuilder` now converts directly to `StatusOr<T>`, allowing
+  `ZETA_RETURN_IF_ERROR` to propagate plain or streamed errors from result-returning
+  functions, including void and move-only result types. Existing `Status`
+  returns and annotation behavior are preserved without another header dependency.
 - `InlinedVector::emplace_back()` now constructs the appended element before
   relocation, preserving arguments that alias existing elements, subobjects,
   or character storage. Growth uses copy relocation when moving may throw and

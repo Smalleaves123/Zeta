@@ -1,4 +1,5 @@
 #include "zeta/status/statusor.h"
+#include "zeta/status/status_macros.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +15,16 @@ zeta::Status MakeError(std::uint8_t byte, std::string msg) {
     case 2: return zeta::InternalError(std::move(msg));
     default: return zeta::UnavailableError(std::move(msg));
     }
+}
+
+zeta::StatusOr<int> Propagate(zeta::Status status, int value, int& evaluations) {
+    ZETA_RETURN_IF_ERROR(([&] { ++evaluations; return status; })()) << "fuzz context";
+    return value;
+}
+
+zeta::StatusOr<void> PropagateVoid(zeta::Status status) {
+    ZETA_RETURN_IF_ERROR(status);
+    return zeta::StatusOr<void>();
 }
 
 } // namespace
@@ -35,6 +46,20 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         if (int_or.status().ok()) __builtin_trap();
         if (int_or.value_or(7) != 7) __builtin_trap();
     }
+
+    int evaluations = 0;
+    const auto propagated = Propagate(int_or.status(), value, evaluations);
+    if (evaluations != 1 || propagated.ok() != int_or.ok()) __builtin_trap();
+    if (propagated.ok()) {
+        if (*propagated != value) __builtin_trap();
+    } else {
+        const std::string original_message(int_or.status().message());
+        const std::string message = original_message.empty()
+            ? "fuzz context" : original_message + ": fuzz context";
+        if (propagated.status().code() != int_or.status().code() ||
+            propagated.status().message() != message) __builtin_trap();
+    }
+    if (PropagateVoid(int_or.status()).status() != int_or.status()) __builtin_trap();
 
     zeta::StatusOr<std::string> str_or =
         choose_value ? zeta::StatusOr<std::string>(payload)

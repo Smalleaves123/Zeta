@@ -701,6 +701,22 @@ for (int v : values) {
 zeta::Result<int> ParseInt(std::string_view s);
 ```
 
+`ZETA_RETURN_IF_ERROR` works in functions returning `Status` or `StatusOr<T>`,
+including `StatusOr<void>` and move-only values. It evaluates its status
+expression once and evaluates streamed annotations only on error:
+
+```cpp
+#include <zeta/status/status_macros.h>
+
+zeta::Status CheckConfig();
+zeta::StatusOr<int> ReadCount();
+
+zeta::StatusOr<int> LoadCount() {
+    ZETA_RETURN_IF_ERROR(CheckConfig()) << "loading count";
+    return ReadCount();
+}
+```
+
 ### `zeta/status/status_chain.h` — Error Context and Causes
 
 `StatusChain` preserves the compact `Status` ABI while allowing service code

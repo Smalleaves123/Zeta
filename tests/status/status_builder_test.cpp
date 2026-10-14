@@ -3,7 +3,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <memory>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -38,6 +40,26 @@ zeta::StatusOr<std::string> MacroAssignOrReturnToExisting(bool ok) {
     ZETA_ASSIGN_OR_RETURN(auto value, ParseNumber(ok));
     text += std::to_string(value);
     return text;
+}
+
+zeta::StatusOr<int> MacroReturnStatusOr(zeta::Status status, int& evaluations) {
+    ZETA_RETURN_IF_ERROR(([&] { ++evaluations; return status; })());
+    return 7;
+}
+
+zeta::StatusOr<int> MacroReturnStatusOrAnnotated(zeta::Status status, int& annotations) {
+    ZETA_RETURN_IF_ERROR(status) << "attempt " << ++annotations;
+    return 7;
+}
+
+zeta::StatusOr<void> MacroReturnVoid(bool ok) {
+    ZETA_RETURN_IF_ERROR(ok ? zeta::OkStatus() : AlwaysFail()) << "void operation";
+    return zeta::StatusOr<void>();
+}
+
+zeta::StatusOr<std::unique_ptr<int>> MacroReturnMoveOnly(bool ok) {
+    ZETA_RETURN_IF_ERROR(ok ? zeta::OkStatus() : AlwaysFail());
+    return std::make_unique<int>(42);
 }
 
 } // namespace
@@ -107,6 +129,53 @@ TEST_CASE("ZETA_RETURN_IF_ERROR returns annotated status", "[status][macros]") {
     auto failed = MacroReturnIfErrorAnnotated(false);
     REQUIRE(zeta::IsNotFound(failed));
     REQUIRE(failed.message() == "config: while loading startup settings");
+}
+
+TEST_CASE("ZETA_RETURN_IF_ERROR supports StatusOr and evaluates once", "[status][macros]") {
+    int evaluations = 0;
+    auto success = MacroReturnStatusOr(zeta::OkStatus(), evaluations);
+    REQUIRE(success.ok());
+    REQUIRE(*success == 7);
+    REQUIRE(evaluations == 1);
+    const auto failure = zeta::NotFoundError(std::string(128, 'x'));
+    auto result = MacroReturnStatusOr(failure, evaluations);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status() == failure);
+    REQUIRE(evaluations == 2);
+}
+
+TEST_CASE("ZETA_RETURN_IF_ERROR preserves StatusOr stream annotations", "[status][macros]") {
+    int annotations = 0;
+    auto success = MacroReturnStatusOrAnnotated(zeta::OkStatus(), annotations);
+    REQUIRE(success.ok());
+    REQUIRE(annotations == 0);
+    auto result = MacroReturnStatusOrAnnotated(AlwaysFail(), annotations);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status().code() == zeta::StatusCode::kNotFound);
+    REQUIRE(result.status().message() == "config: attempt 1");
+    REQUIRE(annotations == 1);
+}
+
+TEST_CASE("ZETA_RETURN_IF_ERROR supports void and move-only StatusOr", "[status][macros]") {
+    REQUIRE(MacroReturnVoid(true).ok());
+    const auto failure = MacroReturnVoid(false);
+    REQUIRE_FALSE(failure.ok());
+    REQUIRE(failure.status().message() == "config: void operation");
+    auto move_only = MacroReturnMoveOnly(true);
+    REQUIRE(move_only.ok());
+    REQUIRE(**move_only == 42);
+    REQUIRE(MacroReturnMoveOnly(false).status() == AlwaysFail());
+}
+
+TEST_CASE("StatusBuilder converts const and moved errors to StatusOr", "[status][builder]") {
+    const zeta::StatusBuilder builder(AlwaysFail());
+    const zeta::StatusOr<int> plain = builder;
+    REQUIRE(plain.status() == AlwaysFail());
+    zeta::StatusBuilder annotated(AlwaysFail());
+    annotated.SetPrepend().SetSeparator(" | ") << "startup";
+    const zeta::StatusOr<int> result = std::move(annotated);
+    REQUIRE(result.status().code() == zeta::StatusCode::kNotFound);
+    REQUIRE(result.status().message() == "startup | config");
 }
 
 TEST_CASE("ZETA_ASSIGN_OR_RETURN supports declaration", "[status][macros]") {
