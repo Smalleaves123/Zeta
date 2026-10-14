@@ -114,6 +114,105 @@ TEST_CASE("InlinedVector: emplace_back", "[inlined_vector]") {
     REQUIRE(v[0] == "xxx");
 }
 
+TEST_CASE("InlinedVector: emplace_back preserves element aliases across growth",
+          "[inlined_vector][alias]") {
+    zeta::InlinedVector<std::string, 2> values{std::string(128, 'a'), std::string(128, 'b')};
+    SECTION("inline to heap") {
+        const auto& aliased = values.front();
+        auto& appended = values.emplace_back(aliased);
+        REQUIRE(appended == std::string(128, 'a'));
+        REQUIRE(&appended == &values.back());
+        REQUIRE(values.front() == std::string(128, 'a'));
+    }
+    SECTION("heap to larger heap") {
+        values.emplace_back(128, 'c');
+        values.emplace_back(128, 'd');
+        REQUIRE(values.size() == values.capacity());
+        auto& appended = values.emplace_back(values.front());
+        REQUIRE(appended == std::string(128, 'a'));
+        REQUIRE(values.front() == std::string(128, 'a'));
+    }
+}
+
+TEST_CASE("InlinedVector: emplace_back preserves subobject and multiargument aliases",
+          "[inlined_vector][alias]") {
+    zeta::InlinedVector<std::string, 2> values{std::string(128, 'a'), std::string(128, 'b')};
+    SECTION("data pointer and size") {
+        values.front() = "short";
+        values.emplace_back(values.front().data(), values.front().size());
+        REQUIRE(values.back() == "short");
+    }
+    SECTION("substring constructor") {
+        values.emplace_back(values.front(), 16, 32);
+        REQUIRE(values.back() == std::string(32, 'a'));
+    }
+    SECTION("integer subobject") {
+        ThrowingItem::Reset();
+        zeta::InlinedVector<ThrowingItem, 2> items;
+        items.emplace_back(7);
+        items.emplace_back(8);
+        items.emplace_back(items.front().value);
+        REQUIRE(items.back().value == 7);
+        REQUIRE(items.front().value == 7);
+    }
+}
+
+TEST_CASE("InlinedVector: emplace_back forwards move-only aliases during growth",
+          "[inlined_vector][alias][move_only]") {
+    zeta::InlinedVector<std::unique_ptr<int>, 2> values;
+    values.emplace_back(std::make_unique<int>(42));
+    values.emplace_back(std::make_unique<int>(7));
+    int* original = values.front().get();
+    auto& appended = values.emplace_back(std::move(values.front()));
+    REQUIRE(appended.get() == original);
+    REQUIRE_FALSE(values.front());
+    REQUIRE(*values[1] == 7);
+}
+
+TEST_CASE("InlinedVector: emplace_back failures clean up staged elements",
+          "[inlined_vector][alias][exception]") {
+    ThrowingItem::Reset();
+    {
+        zeta::InlinedVector<ThrowingItem, 2> values;
+        values.emplace_back(7);
+        values.emplace_back(8);
+        const auto* original_data = values.data();
+        const auto original_capacity = values.capacity();
+        SECTION("appended construction fails") { ThrowingItem::copy_throw_after = 0; }
+        SECTION("first relocation fails") { ThrowingItem::copy_throw_after = 1; }
+        SECTION("second relocation fails") { ThrowingItem::copy_throw_after = 2; }
+        REQUIRE_THROWS_AS(values.emplace_back(values.front()), std::runtime_error);
+        REQUIRE(values.size() == 2);
+        REQUIRE(values.capacity() == original_capacity);
+        REQUIRE(values.data() == original_data);
+        REQUIRE(values.front().value == 7);
+        REQUIRE(values.back().value == 8);
+        REQUIRE(ThrowingItem::live_count == 2);
+    }
+    REQUIRE(ThrowingItem::live_count == 0);
+}
+
+TEST_CASE("InlinedVector: throwing move-only relocation leaves valid lifetimes",
+          "[inlined_vector][move_only][exception]") {
+    ThrowingItem::Reset();
+    {
+        using Item = std::pair<std::unique_ptr<int>, ThrowingItem>;
+        zeta::InlinedVector<Item, 2> values;
+        values.emplace_back(std::make_unique<int>(7), ThrowingItem(7));
+        values.emplace_back(std::make_unique<int>(8), ThrowingItem(8));
+        const auto* original_data = values.data();
+        SECTION("first relocation fails") { ThrowingItem::move_throw_after = 1; }
+        SECTION("second relocation fails") { ThrowingItem::move_throw_after = 2; }
+        REQUIRE_THROWS_AS(values.emplace_back(std::make_unique<int>(9), ThrowingItem(9)),
+                          std::runtime_error);
+        REQUIRE(values.size() == 2);
+        REQUIRE(values.capacity() == 2);
+        REQUIRE(values.data() == original_data);
+        REQUIRE(ThrowingItem::live_count == 2);
+    }
+    REQUIRE(ThrowingItem::live_count == 0);
+}
+
 TEST_CASE("InlinedVector: pop_back", "[inlined_vector]") {
     zeta::InlinedVector<int, 4> v = {1, 2, 3};
     v.pop_back();

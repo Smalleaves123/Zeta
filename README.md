@@ -770,6 +770,13 @@ v.resize(3);
 v.reserve(100);
 ```
 
+`emplace_back()` constructs the new element before relocating existing elements
+during growth, so its arguments may borrow existing elements or their subobjects.
+Relocation copies when a throwing move has a copy alternative, and failed growth
+destroys all newly constructed elements. If a move-only element's move throws,
+old values may be moved from, while the vector retains valid object lifetimes.
+Appending with available capacity keeps the direct construction path.
+
 **When to use:** Replace `std::vector<T>` with `InlinedVector<T, N>` when most instances hold ≤ N elements. Common choices:
 | N | Typical use |
 |---|------------|

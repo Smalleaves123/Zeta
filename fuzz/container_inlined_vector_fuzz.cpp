@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace {
 
-void CheckEqual(const zeta::InlinedVector<int, 4>& actual,
-                const std::vector<int>& expected) {
+template <typename T, std::size_t N>
+void CheckEqual(const zeta::InlinedVector<T, N>& actual,
+                const std::vector<T>& expected) {
     if (actual.size() != expected.size()) __builtin_trap();
     for (std::size_t i = 0; i < expected.size(); ++i) {
         if (actual[i] != expected[i]) __builtin_trap();
@@ -80,5 +82,39 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
 
     volatile std::size_t sink = actual.size() + actual.capacity();
     (void)sink;
+
+    // Nontrivial values expose aliases whose source is moved or freed on growth.
+    zeta::InlinedVector<std::string, 2> strings;
+    std::vector<std::string> expected_strings;
+    for (std::size_t i = 0; i < size; ++i) {
+        switch (data[i] % 4U) {
+        case 0: {
+            std::string value(32 + data[i], static_cast<char>(data[i]));
+            strings.emplace_back(value);
+            expected_strings.emplace_back(value);
+            break;
+        }
+        case 1:
+        case 2:
+            if (!strings.empty()) {
+                const std::size_t index = data[i] % strings.size();
+                const std::string snapshot = expected_strings[index];
+                if (data[i] % 4U == 1) {
+                    strings.emplace_back(strings[index]);
+                } else {
+                    strings.emplace_back(strings[index].data(), strings[index].size());
+                }
+                expected_strings.emplace_back(snapshot);
+            }
+            break;
+        case 3:
+            if (!strings.empty()) {
+                strings.pop_back();
+                expected_strings.pop_back();
+            }
+            break;
+        }
+        CheckEqual(strings, expected_strings);
+    }
     return 0;
 }

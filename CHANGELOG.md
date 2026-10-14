@@ -34,6 +34,11 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- `InlinedVector::emplace_back()` now constructs the appended element before
+  relocation, preserving arguments that alias existing elements, subobjects,
+  or character storage. Growth uses copy relocation when moving may throw and
+  copying is available, and cleans up all new elements on failure. Throwing
+  moves of move-only elements may change old values but retain valid lifetimes.
 - `CallOnce()` now completes its flag only after a successful initializer;
   exceptions propagate and allow later callers to retry, matching
   `std::call_once`. This replaces the earlier attempt-once behavior. The function

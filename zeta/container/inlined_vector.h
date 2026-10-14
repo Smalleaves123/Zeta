@@ -359,7 +359,31 @@ public:
 
     template <typename... Args>
     T& emplace_back(Args&&... args) {
-        if (size_ >= capacity_) grow();
+        if (size_ >= capacity_) {
+            const size_t new_cap = next_capacity();
+            T* new_data = allocate_heap(new_cap);
+            size_t relocated = 0;
+            bool appended = false;
+            try {
+                // Arguments may refer to any part of the existing storage.
+                // Construct first, while all old elements are still alive.
+                ::new (new_data + size_) T(std::forward<Args>(args)...);
+                appended = true;
+                for (; relocated < size_; ++relocated) {
+                    ::new (new_data + relocated) T(std::move_if_noexcept(data_[relocated]));
+                }
+            } catch (...) {
+                for (size_t i = 0; i < relocated; ++i) new_data[i].~T();
+                if (appended) new_data[size_].~T();
+                deallocate_heap(new_data);
+                throw;
+            }
+            for (size_t i = 0; i < size_; ++i) data_[i].~T();
+            if (!is_inline()) deallocate_heap(data_);
+            data_ = new_data;
+            capacity_ = new_cap;
+            return data_[size_++];
+        }
         ::new (data_ + size_) T(std::forward<Args>(args)...);
         ++size_;
         return data_[size_ - 1];
