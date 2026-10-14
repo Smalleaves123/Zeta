@@ -915,6 +915,15 @@ Cancellation is cooperative: it stops the caller's wait and does not forcibly
 terminate a producer or continuation. `Via()` borrows its `Executor`; the
 executor must outlive the `SemiFuture` and all continuations scheduled on it.
 
+### `zeta/synchronization/once.h` — One-Time Initialization
+
+`CallOnce(flag, initializer)` completes a `OnceFlag` only after the initializer
+returns successfully. An exception propagates to that caller, and another call
+can retry. Concurrent attempts are serialized; all successful returns observe
+the initializer's writes. This follows `std::call_once` retry semantics and
+changes the earlier behavior that marked a failed attempt as complete.
+`CallOnce` may also propagate a lock failure, even for a `noexcept` initializer.
+
 ### `zeta/synchronization/channel.h` — Thread-Safe Message Passing
 
 `Channel<T>` is a mutex-protected queue with blocking and non-blocking send and

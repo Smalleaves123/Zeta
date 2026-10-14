@@ -5,13 +5,15 @@
 /// @brief  One-time initialisation.
 
 #include <atomic>
+#include <functional>
 #include <mutex>
+#include <utility>
 
 namespace zeta {
 
 // Forward declaration for friend.
 template <typename F>
-void CallOnce(class OnceFlag& flag, F&& fn) noexcept(noexcept(fn()));
+void CallOnce(class OnceFlag& flag, F&& fn);
 
 // ═══════════════════════════════════════════════════════════════════════
 // OnceFlag
@@ -26,7 +28,7 @@ public:
 
 private:
     template <typename F>
-    friend void CallOnce(OnceFlag& flag, F&& fn) noexcept(noexcept(fn()));
+    friend void CallOnce(OnceFlag& flag, F&& fn);
 
     std::atomic<int> state_;
     std::mutex       mu_;
@@ -36,22 +38,16 @@ private:
 // CallOnce
 // ═══════════════════════════════════════════════════════════════════════
 
+/// Runs one successful initialization. An exception propagates to that caller
+/// and leaves the flag available for another attempt. Returning callers observe
+/// the successful initializer's writes. Lock failures may also propagate.
 template <typename F>
-void CallOnce(OnceFlag& flag, F&& fn) noexcept(noexcept(fn())) {
+void CallOnce(OnceFlag& flag, F&& fn) {
     if (flag.state_.load(std::memory_order_acquire) == 2) return;
     std::lock_guard<std::mutex> lock(flag.mu_);
     if (flag.state_.load(std::memory_order_relaxed) == 0) {
-        flag.state_.store(1, std::memory_order_relaxed);
-        try {
-            fn();
-        } catch (...) {
-            // This implementation intentionally keeps the historical
-            // "attempt once" contract. Publish the terminal state even when
-            // initialization throws so other callers never observe a
-            // permanently in-progress flag.
-            flag.state_.store(2, std::memory_order_release);
-            throw;
-        }
+        // The mutex serializes attempts; an exception leaves state_ at zero.
+        std::invoke(std::forward<F>(fn));
         flag.state_.store(2, std::memory_order_release);
     }
 }

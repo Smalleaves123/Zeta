@@ -2,19 +2,69 @@
 #include "zeta/synchronization/bounded_queue.h"
 #include "zeta/synchronization/channel.h"
 #include "zeta/synchronization/lock_free_queue.h"
+#include "zeta/synchronization/once.h"
 
 #include <benchmark/benchmark.h>
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
 
 constexpr std::size_t kProducerCount = 4;
 constexpr std::size_t kConsumerCount = 4;
+
+static void BM_CallOnceCompleted(benchmark::State& state) {
+    zeta::OnceFlag flag;
+    zeta::CallOnce(flag, [] {});
+    for (auto _ : state) {
+        zeta::CallOnce(flag, [] {});
+        benchmark::ClobberMemory();
+    }
+}
+
+static void BM_StdCallOnceCompleted(benchmark::State& state) {
+    std::once_flag flag;
+    std::call_once(flag, [] {});
+    for (auto _ : state) {
+        std::call_once(flag, [] {});
+        benchmark::ClobberMemory();
+    }
+}
+
+template <typename Flag, typename Call>
+void OnceRetryBenchmark(benchmark::State& state, Call call) {
+    for (auto _ : state) {
+        Flag flag;
+        try {
+            call(flag, [] { throw 1; });
+        } catch (int) {}
+        int initialized = 0;
+        call(flag, [&] { initialized = 42; });
+        if (initialized != 42) {
+            state.SkipWithError("initialization was not retried");
+            return;
+        }
+        benchmark::DoNotOptimize(initialized);
+    }
+}
+
+static void BM_CallOnceRetry(benchmark::State& state) {
+    OnceRetryBenchmark<zeta::OnceFlag>(state, [](auto& flag, auto fn) {
+        zeta::CallOnce(flag, std::move(fn));
+    });
+}
+
+static void BM_StdCallOnceRetry(benchmark::State& state) {
+    OnceRetryBenchmark<std::once_flag>(state, [](auto& flag, auto fn) {
+        std::call_once(flag, std::move(fn));
+    });
+}
 
 static void BM_LockFreeQueueSpsc(benchmark::State& state) {
     const auto count = static_cast<std::size_t>(state.range(0));
@@ -232,6 +282,10 @@ static void BM_AsyncQueueBuffered(benchmark::State& state) {
 }  // namespace
 
 BENCHMARK(BM_LockFreeQueueSpsc)->Arg(64)->Arg(1024);
+BENCHMARK(BM_CallOnceCompleted);
+BENCHMARK(BM_StdCallOnceCompleted);
+BENCHMARK(BM_CallOnceRetry);
+BENCHMARK(BM_StdCallOnceRetry);
 BENCHMARK(BM_LockFreeQueueMpmc)->Arg(64)->Arg(256);
 BENCHMARK(BM_BoundedQueueMpmc)->Arg(64)->Arg(256);
 BENCHMARK(BM_ChannelBlockingSpsc)->Arg(64)->Arg(1024);

@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <latch>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -44,20 +45,74 @@ TEST_CASE("once: two separate flags", "[sync][once]") {
     REQUIRE(count == 2);
 }
 
-TEST_CASE("once: exception marks flag as done", "[sync][once][exception]") {
+TEST_CASE("once: exceptions allow retry until initialization succeeds", "[sync][once][exception]") {
     zeta::OnceFlag flag;
     int attempts = 0;
+    int initialized = 0;
 
     auto fn = [&] {
         ++attempts;
-        throw std::runtime_error("init failed");
+        if (attempts < 3) throw std::runtime_error("init failed");
+        initialized = 42;
     };
 
     REQUIRE_THROWS_AS(zeta::CallOnce(flag, fn), std::runtime_error);
-    try {
-        zeta::CallOnce(flag, fn);
-    } catch (...) {
-        FAIL("CallOnce retried after exception");
+    REQUIRE_THROWS_AS(zeta::CallOnce(flag, fn), std::runtime_error);
+    REQUIRE_NOTHROW(zeta::CallOnce(flag, fn));
+    REQUIRE(attempts == 3);
+    REQUIRE(initialized == 42);
+    zeta::CallOnce(flag, [&] { ++attempts; });
+    REQUIRE(attempts == 3);
+}
+
+TEST_CASE("once: concurrent callers retry failures and observe published data",
+          "[sync][once][exception][concurrency]") {
+    constexpr int kCallers = 10;
+    zeta::OnceFlag flag;
+    std::latch ready(kCallers);
+    std::latch start(1);
+    int attempts = 0;
+    int initialized = 0;
+    std::atomic<int> failures{0};
+    std::atomic<int> successful_returns{0};
+    std::atomic<int> invalid_reads{0};
+    std::vector<std::jthread> threads;
+    for (int i = 0; i < kCallers; ++i) {
+        threads.emplace_back([&] {
+            ready.count_down();
+            start.wait();
+            try {
+                zeta::CallOnce(flag, [&] {
+                    if (++attempts <= 3) throw std::runtime_error("init failed");
+                    initialized = 42;
+                });
+                if (initialized != 42) ++invalid_reads;
+                ++successful_returns;
+            } catch (const std::runtime_error&) {
+                ++failures;
+            }
+        });
     }
-    REQUIRE(attempts == 1);
+    ready.wait();
+    start.count_down();
+    for (auto& thread : threads) thread.join();
+    REQUIRE(attempts == 4);
+    REQUIRE(failures.load() == 3);
+    REQUIRE(successful_returns.load() == kCallers - 3);
+    REQUIRE(invalid_reads.load() == 0);
+    REQUIRE(initialized == 42);
+}
+
+TEST_CASE("once: forwards an rvalue callable and supports noexcept initialization",
+          "[sync][once]") {
+    struct RvalueInitializer {
+        int* value;
+        void operator()() && noexcept { *value = 42; }
+    };
+    zeta::OnceFlag flag;
+    int initialized = 0;
+    zeta::CallOnce(flag, RvalueInitializer{&initialized});
+    REQUIRE(initialized == 42);
+    zeta::CallOnce(flag, []() noexcept {});
+    REQUIRE(initialized == 42);
 }

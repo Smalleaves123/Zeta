@@ -34,6 +34,12 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- `CallOnce()` now completes its flag only after a successful initializer;
+  exceptions propagate and allow later callers to retry, matching
+  `std::call_once`. This replaces the earlier attempt-once behavior. The function
+  also forwards its callable and no longer promises `noexcept` based solely on
+  the initializer, allowing lock failures to propagate. Added standard-library
+  baselines for completed calls and retry after exception.
 - B-tree move construction and assignment now leave the source empty and
   reusable. Insertion lazily recreates the source root, preserving `noexcept`
   moves for both `btree_map` and `btree_set`.
