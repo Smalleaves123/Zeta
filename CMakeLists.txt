@@ -79,6 +79,11 @@ if(ZETA_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 
+option(ZETA_BUILD_APPS "Build business applications" OFF)
+if(ZETA_BUILD_APPS)
+    add_subdirectory(apps)
+endif()
+
 option(ZETA_BUILD_FUZZERS "Build fuzz harness targets" OFF)
 set(ZETA_FUZZING_ENGINE "" CACHE STRING
     "Fuzzing engine flags; empty uses the portable smoke-test main")

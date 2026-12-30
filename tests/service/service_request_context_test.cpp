@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -655,6 +656,105 @@ TEST_CASE("CircuitBreaker: context status is checked before acquisition",
     REQUIRE_FALSE(deadline.ok());
     REQUIRE(deadline.status().code() ==
             zeta::StatusCode::kDeadlineExceeded);
+}
+
+TEST_CASE("CircuitBreaker: ignored outcomes preserve failures and complete once",
+          "[service][circuit_breaker]") {
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 2,
+        .open_duration = zeta::Duration::Seconds(10),
+    });
+    auto first = breaker.TryAcquire();
+    REQUIRE(first.has_value());
+    first->Failure();
+    {
+        auto neutral = breaker.TryAcquire();
+        REQUIRE(neutral.has_value());
+        neutral->Ignore();
+        neutral->Success();
+        neutral->Failure();
+        neutral->Ignore();
+        REQUIRE(breaker.consecutive_failures() == 1);
+    }
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kClosed);
+    REQUIRE(breaker.consecutive_failures() == 1);
+    auto second = breaker.TryAcquire();
+    REQUIRE(second.has_value());
+    second->Failure();
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kOpen);
+}
+
+TEST_CASE("CircuitBreaker: ignored probes release admission without counting recovery",
+          "[service][circuit_breaker]") {
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 1,
+        .open_duration = zeta::Duration(),
+        .half_open_success_threshold = 2,
+    });
+    auto failed = breaker.TryAcquire();
+    REQUIRE(failed.has_value());
+    failed->Failure();
+    auto first_success = breaker.TryAcquire();
+    REQUIRE(first_success.has_value());
+    first_success->Success();
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kHalfOpen);
+    auto neutral = breaker.TryAcquire();
+    REQUIRE(neutral.has_value());
+    REQUIRE_FALSE(breaker.TryAcquire().has_value());
+    neutral->Ignore();
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kHalfOpen);
+    REQUIRE(breaker.consecutive_failures() == 1);
+    auto next = breaker.TryAcquire();
+    REQUIRE(next.has_value());
+    neutral->Success();
+    neutral->Failure();
+    neutral->Ignore();
+    REQUIRE_FALSE(breaker.TryAcquire().has_value());
+    auto moved = std::move(*next);
+    next->Ignore();
+    REQUIRE_FALSE(breaker.TryAcquire().has_value());
+    moved.Success();
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kClosed);
+}
+
+TEST_CASE("CircuitBreaker: concurrent ignored probes remain exclusive",
+          "[service][circuit_breaker][concurrency]") {
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 1,
+        .open_duration = zeta::Duration(),
+    });
+    auto failed = breaker.TryAcquire();
+    REQUIRE(failed.has_value());
+    failed->Failure();
+    std::atomic<unsigned> active{0};
+    std::atomic<unsigned> overlapping{0};
+    std::atomic<unsigned> ignored{0};
+    std::vector<std::thread> callers;
+    for (unsigned caller = 0; caller < 4; ++caller) {
+        callers.emplace_back([&] {
+            for (unsigned attempt = 0; attempt < 128; ++attempt) {
+                auto permit = breaker.TryAcquire();
+                if (!permit.has_value()) {
+                    std::this_thread::yield();
+                    continue;
+                }
+                if (active.fetch_add(1) != 0) ++overlapping;
+                std::this_thread::yield();
+                --active;
+                permit->Ignore();
+                ++ignored;
+            }
+        });
+    }
+    for (auto& caller : callers) caller.join();
+    REQUIRE(ignored.load() != 0);
+    REQUIRE(overlapping.load() == 0);
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kHalfOpen);
+    REQUIRE(breaker.consecutive_failures() == 1);
+    auto recovery = breaker.TryAcquire();
+    REQUIRE(recovery.has_value());
+    recovery->Success();
+    REQUIRE(breaker.state() == zeta::CircuitBreaker::State::kClosed);
 }
 
 TEST_CASE("Bulkhead: limits concurrent permits and releases with RAII",

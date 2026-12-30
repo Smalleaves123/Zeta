@@ -25,7 +25,8 @@
             "name": "ci-base",
             "hidden": true,
             "cacheVariables": {
-                "ZETA_ENABLE_WARNINGS_AS_ERRORS": "ON"
+                "ZETA_ENABLE_WARNINGS_AS_ERRORS": "ON",
+                "ZETA_BUILD_APPS": "ON"
             }
         },
         {
@@ -131,6 +132,7 @@
                 "ZETA_BUILD_TESTS": "ON",
                 "ZETA_BUILD_BENCHMARKS": "OFF",
                 "ZETA_BUILD_EXAMPLES": "OFF",
+                "ZETA_BUILD_APPS": "ON",
                 "ZETA_BUILD_FUZZERS": "OFF"
             }
         },

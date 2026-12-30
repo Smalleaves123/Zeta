@@ -25,6 +25,7 @@
 #include <zeta/random/random.h>
 #include <zeta/status/status_chain.h>
 #include <zeta/service/propagation.h>
+#include <zeta/service/circuit_breaker.h>
 #include <zeta/service/request_task_group.h>
 #include <zeta/strings/str_cat.h>
 #include <zeta/synchronization/channel.h>
@@ -164,6 +165,22 @@ int main() {
     if (!zeta::InjectRequestContext(context, carrier).ok()) return 1;
     const auto extracted = zeta::ExtractRequestContext(carrier);
     if (!extracted.ok() || extracted->trace_context() == nullptr) return 1;
+
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 1,
+        .open_duration = zeta::Duration(),
+    });
+    auto failed_call = breaker.TryAcquire();
+    if (!failed_call.has_value()) return 1;
+    failed_call->Failure();
+    auto ignored_probe = breaker.TryAcquire();
+    if (!ignored_probe.has_value()) return 1;
+    ignored_probe->Ignore();
+    if (breaker.state() != zeta::CircuitBreaker::State::kHalfOpen) return 1;
+    auto successful_probe = breaker.TryAcquire();
+    if (!successful_probe.has_value()) return 1;
+    successful_probe->Success();
+    if (breaker.state() != zeta::CircuitBreaker::State::kClosed) return 1;
 
     const auto civil = zeta::ParseCivilDate("2024-02-29");
     if (!civil.has_value() || zeta::FormatCivilDate(*civil) != "2024-02-29") {

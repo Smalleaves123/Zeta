@@ -1,4 +1,5 @@
 #include "zeta/futures/async_queue.h"
+#include "zeta/service/circuit_breaker.h"
 #include "zeta/synchronization/bounded_queue.h"
 #include "zeta/synchronization/channel.h"
 #include "zeta/synchronization/lock_free_queue.h"
@@ -18,6 +19,33 @@ namespace {
 
 constexpr std::size_t kProducerCount = 4;
 constexpr std::size_t kConsumerCount = 4;
+
+static void BM_CircuitBreakerIgnore(benchmark::State& state) {
+    zeta::CircuitBreaker breaker;
+    for (auto _ : state) {
+        auto permit = breaker.TryAcquire();
+        permit->Ignore();
+        benchmark::ClobberMemory();
+    }
+}
+
+static void BM_CircuitBreakerHalfOpenIgnore(benchmark::State& state) {
+    zeta::CircuitBreaker breaker({
+        .failure_threshold = 1,
+        .open_duration = zeta::Duration(),
+    });
+    auto failure = breaker.TryAcquire();
+    failure->Failure();
+    for (auto _ : state) {
+        auto permit = breaker.TryAcquire();
+        if (!permit.has_value() || permit->state() != zeta::CircuitBreaker::State::kHalfOpen) {
+            state.SkipWithError("ignored probe did not release half-open admission");
+            return;
+        }
+        permit->Ignore();
+        benchmark::ClobberMemory();
+    }
+}
 
 static void BM_CallOnceCompleted(benchmark::State& state) {
     zeta::OnceFlag flag;
@@ -282,6 +310,8 @@ static void BM_AsyncQueueBuffered(benchmark::State& state) {
 }  // namespace
 
 BENCHMARK(BM_LockFreeQueueSpsc)->Arg(64)->Arg(1024);
+BENCHMARK(BM_CircuitBreakerIgnore);
+BENCHMARK(BM_CircuitBreakerHalfOpenIgnore);
 BENCHMARK(BM_CallOnceCompleted);
 BENCHMARK(BM_StdCallOnceCompleted);
 BENCHMARK(BM_CallOnceRetry);

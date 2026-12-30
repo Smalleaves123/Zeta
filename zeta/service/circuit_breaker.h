@@ -62,6 +62,15 @@ public:
             owner_->RecordFailure(state_);
         }
 
+        /// Completes a neutral outcome without changing failure or recovery
+        /// counts. A half-open probe releases its slot for another attempt.
+        /// Use this for local rejection, cancellation, or deadline expiry.
+        void Ignore() noexcept {
+            if (owner_ == nullptr || completed_) return;
+            completed_ = true;
+            owner_->RecordIgnored(state_);
+        }
+
         [[nodiscard]] State state() const noexcept { return state_; }
 
     private:
@@ -177,6 +186,13 @@ private:
         if (permit_state == State::kHalfOpen &&
             state_ == State::kHalfOpen) {
             OpenLocked();
+        }
+    }
+
+    void RecordIgnored(State permit_state) noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (permit_state == State::kHalfOpen && state_ == State::kHalfOpen) {
+            probe_in_flight_ = false;
         }
     }
 

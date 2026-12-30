@@ -6,6 +6,14 @@ All notable changes to Zeta are documented here.
 
 ### Added
 
+- Optional `zeta_task_service` business application: tenant-scoped text tasks,
+  bounded input storage and history, fair dispatch, concurrency isolation,
+  task/tenant CPU budgets, request propagation, cancellation, retries, circuit
+  breaking, and drain/cancel shutdown. Enable `ZETA_BUILD_APPS`; CI presets also
+  build its scenario and CLI integration tests.
+- `CircuitBreaker::Permit::Ignore()` for neutral outcomes. It preserves failure
+  and recovery counts and releases a half-open probe for another attempt;
+  abandoned permits continue to count as failures.
 - `zeta::service::RequestContext` for request-scoped IDs, Trace IDs, metadata,
   deadlines, and cooperative cancellation.
 - Generic request-context propagation helpers for HTTP and RPC metadata
@@ -34,6 +42,11 @@ All notable changes to Zeta are documented here.
 
 ### Changed
 
+- Task-service cancel shutdown now interrupts a concurrent drain before waiting
+  for worker joins. Circuit outcomes are recorded from the final published task
+  status, so cancellation, timeout, and local resource/input rejection do not
+  reset failures or falsely recover a half-open circuit. Added regression,
+  concurrent-probe, installed-consumer, and neutral-outcome benchmark coverage.
 - `StatusBuilder` now converts directly to `StatusOr<T>`, allowing
   `ZETA_RETURN_IF_ERROR` to propagate plain or streamed errors from result-returning
   functions, including void and move-only result types. Existing `Status`

@@ -47,6 +47,22 @@ cmake --build build/examples
 
 More example programs: [examples/README.md](./examples/README.md).
 
+### Business application
+
+The [multi-tenant text task service](./apps/tenant_tasks/README.md) provides a
+working CLI with tenant-scoped submission, results, cancellation, round-robin
+dispatch, queue/concurrency limits, input-memory and CPU budgets, retries,
+circuit breaking, and drain/cancel shutdown.
+
+```bash
+cmake -S . -B build/apps -DCMAKE_BUILD_TYPE=Release \
+  -DZETA_BUILD_APPS=ON -DZETA_BUILD_TESTS=OFF
+cmake --build build/apps
+./build/apps/apps/tenant_tasks/zeta_task_service --demo
+```
+
+Applications are opt-in; CI presets build and test them automatically.
+
 ### Fuzzing
 
 ```bash
@@ -182,6 +198,7 @@ cpp-/
 │   └── utility/                      # Compatibility bucket; shrinking over time
 ├── tests/                            # Module-oriented tests and usage docs
 ├── examples/                         # End-user examples
+├── apps/                             # Runnable business applications
 ├── benchmarks/                       # Microbenchmarks
 └── fuzz/                             # Fuzz targets and corpora
 ```
@@ -1043,8 +1060,11 @@ auto result = retry.Run([](const zeta::RequestContext& task_context) {
 ```
 
 `CircuitBreaker` exposes a move-only permit. Successful calls close or
-recover the breaker; failed or abandoned permits count as failures. The
-context-aware `Acquire()` rejects cancelled and expired requests before
+recover the breaker; failed or abandoned permits count as failures. Explicit
+`Permit::Ignore()` completes a neutral outcome such as cancellation, deadline
+expiry, or local rejection without changing failure/recovery counts. An ignored
+half-open probe releases its slot for another probe and leaves the breaker
+half-open. Context-aware `Acquire()` rejects cancelled and expired requests before
 opening a backend call.
 
 ```cpp
